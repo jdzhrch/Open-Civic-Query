@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Callable
@@ -12,6 +13,7 @@ from mcp import Client
 from starlette.testclient import TestClient
 
 from opencivicquery import mcp_server
+from opencivicquery import service as service_module
 from opencivicquery.audit import AuditLogger
 from opencivicquery.config import RuntimeSettings
 from opencivicquery.limits import UsageLimiter
@@ -154,6 +156,58 @@ def audit_events(caplog: pytest.LogCaptureFixture, logger_name: str) -> list[dic
     return [
         json.loads(record.getMessage()) for record in caplog.records if record.name == logger_name
     ]
+
+
+@pytest.mark.asyncio
+async def test_query_pages_keep_filters_and_are_frozen_even_if_the_count_stalls(
+    monkeypatch: pytest.MonkeyPatch,
+    write_deployment: Callable[..., Path],
+    tmp_path: Path,
+) -> None:
+    pages = iter(([{"id": "a"}, {"id": "b"}], [{"id": "b"}]))
+    server, http_client, requests, _ = build_test_server(
+        monkeypatch,
+        write_deployment,
+        tmp_path,
+        resource_response=lambda: httpx.Response(200, json=next(pages)),
+    )
+
+    async def stalled_count(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(SocrataNetwork, "count_rows", stalled_count)
+    monkeypatch.setattr(service_module, "TRUNCATION_COUNT_TIMEOUT_SECONDS", 0.01)
+    args = COMMON_ARGUMENTS | {
+        "dataset_id": "e2st-aufe",
+        "select": ":id AS id",
+        "where": "aland20 > 10",
+        "order_by": "aland20, :id",
+        "full_text": "owner's",
+    }
+    try:
+        async with Client(server, mode="legacy") as client:
+            first = await client.call_tool("query_dataset", args)
+            first_page = QueryResponse.model_validate(first.structured_content)
+            assert first_page.next_query_args == {"offset": 1}
+            second = await client.call_tool("query_dataset", args | first_page.next_query_args)
+            last_page = QueryResponse.model_validate(second.structured_content)
+            evidence = await client.call_tool(
+                "get_snapshot", {"snapshot_uri": last_page.snapshot.uri}
+            )
+    finally:
+        await http_client.aclose()
+
+    assert first_page.completeness == "truncated"
+    assert first_page.truncation_total is None
+    assert first_page.rows == [{"id": "a"}]
+    assert last_page.completeness == "limited"
+    assert last_page.next_query_args is None
+    assert last_page.rows == evidence.structured_content["rows"] == [{"id": "b"}]
+    assert "skips the first 1 rows" in last_page.warnings[0]
+    query = "SELECT :id AS id WHERE aland20 > 10 ORDER BY aland20, :id SEARCH 'owner''s' LIMIT 2"
+    assert [
+        req.url.params["$query"] for req in requests if req.url.path.startswith("/resource/")
+    ] == [query, f"{query} OFFSET 1"]
 
 
 @pytest.mark.asyncio
@@ -840,6 +894,7 @@ async def test_snapshot_rate_limit_becomes_a_tool_error(
 
     assert refused.is_error is True
     assert refused.structured_content["error"]["code"] == "PORTAL_RATE_LIMITED"
+    assert 1 <= refused.structured_content["error"]["retry_after_seconds"] <= 60
     last = audit_events(caplog, logger_name)[-1]
     assert (last["action"], last["status"], last["portal"]) == (
         "pin_snapshot",

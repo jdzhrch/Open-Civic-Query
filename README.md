@@ -24,6 +24,28 @@ Packs cover San Francisco, New York City, and Cook County, Illinois. The court-r
 
 Datasets without a pack still work. Their responses carry a warning that the row unit is unknown.
 
+The New York City pack also documents City Record notices, city payroll, CCRB officers,
+allegations and penalties, conflicts of interest enforcement, HPD complaints, violations,
+registrations and contacts, ACRIS property records, PLUTO tax lots, and eLobbyist reports.
+
+## Search and page through Socrata results
+
+`query_dataset` accepts `full_text` to search [Socrata’s index across fields](https://dev.socrata.com/docs/queries/search.html).
+It uses word stems and can match different words in different fields. Inspect the source
+fields before you rely on a match. Use a date range, an exact value, or a prefix to narrow
+a query if the portal cannot complete a large scan.
+
+To page through results, set `order_by` on the first request. End the order with a
+unique tie breaker, such as `:id` for ungrouped source rows. If the answer gives
+`next_query_args`, apply those arguments to the original request and keep its filters
+and order. Each page keeps its own snapshot and remains part of the result set. Live
+pages can overlap or miss rows if the source changes. The cap is 5,000 rows per call
+and 1,000,000 rows for the starting offset. Narrow the filters if you reach that offset.
+
+For `IN (...)` filters, the `where` clause can hold up to 8,000 characters. Batch size
+depends on the length of the IDs and how many rows each ID can match. Start with small
+batches and page through each batch if it reaches the row ceiling.
+
 ## Which portals it reaches
 
 Any portal the Socrata catalog lists. Dataset counts below come from the catalog on 2026-10-27 and change often.
@@ -88,11 +110,20 @@ When the events resource answers with such a settings error, `find_meetings` rea
 
 `find_sec_filings` lists one company's filings from the SEC's [EDGAR submissions API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces), newest first, with links to each filing index and main document. It accepts a ticker, a CIK, or an exact EDGAR company name, and when a name is not exact it returns candidates with their CIKs instead of guessing. The SEC asks every automated client to declare a contact, so set `OPENCIVICQUERY_SEC_CONTACT`; without it the tool refuses to run. Requests are spaced to stay under the SEC's limit of 10 a second.
 
+Candidate suggestions also match company names across differences in punctuation or spaces. Use
+the candidate’s CIK to confirm which filer you mean.
+
 The warnings come from the SEC's own pages or a dated live check: EDGAR's recent block holds at least a year or 1,000 filings, and a search that reaches further back is reported as partial; a company's list includes filings others submit about it, such as insiders' Form 4; form types match exactly, so 10-K leaves out 10-K/A; and a related company, such as a predecessor, can file under its own CIK. A row shows that a filing exists and says nothing about what it says.
 
 ## Federal awards
 
 `search_federal_awards` searches federal prime awards on [USAspending.gov](https://www.usaspending.gov/): contracts, grants, loans, direct payments, and other assistance, by keyword, recipient, or the state and county where the work is done. Each result keeps USAspending's own field names and links every award to its public page. The source answers only POST requests, so the response records the exact request body in place of a rerunnable link. The warnings state the official caveats that change how the numbers read: an award appears when it had activity in the date range, amounts are obligations for the whole award, Defense contracts are published 90 days late, and subawards are not included.
+
+When you give a recipient, OpenCivicQuery keeps rows whose recipient name contains the
+whole search words or whose UEI or DUNS matches exactly. Confirm the legal entity and its
+identifier before you cite or total amounts. The tool checks the awards on the source’s
+first page. If USAspending reports more pages, the tool marks the result partial even if
+none of the awards on that page pass the check.
 
 ## California Legislature bills
 
@@ -103,6 +134,10 @@ The API needs a free key in `OPENCIVICQUERY_OPENSTATES_API_KEY`, which the serve
 ## Nonprofit tax filings
 
 `search_nonprofits` finds tax-exempt organizations by name in ProPublica's [Nonprofit Explorer API](https://projects.propublica.org/nonprofits/api), which republishes the IRS list of exempt organizations, and returns each match's EIN, city, and state. `get_nonprofit_filings` lists one organization's Form 990, 990-EZ, and 990-PF filings, newest tax period first, with total revenue, expenses, assets, and liabilities where the IRS annual extract holds them, and a link to each filed document. The API needs no key. The warnings come from ProPublica's documentation or a dated live check: the search also matches city names, a tax period is the month the fiscal year ended, the summary figures come from different lines on each form type, and the latest years often have only the filed document. ProPublica's data terms require publications that use the data to cite ProPublica, so every answer carries that rule.
+
+Apply `next_query_args` to the original name and state to read the next page of up to 25
+organizations. Each page has its own evidence snapshot. Narrow the search if it reaches
+ProPublica’s 10,000-result cap.
 
 ## San Francisco's city website
 
@@ -369,6 +404,12 @@ Environment variables:
 Login is off by default. A newsroom that wants per-reporter attribution can turn on Google sign-in; see `deployments/newsroom-with-login.example.yaml` and the OAuth variables in `.env.example`. A deployment file with an `access` section refuses to start while login is off, so a forgotten setting never opens a private instance to everyone.
 
 The usage caps count per process and reset when that process restarts. Concurrent instances have separate counters, and repeated restarts can reset the allowance again within the same day. The platform's instance ceiling limits concurrent capacity; it does not impose a hard daily usage or spending limit.
+
+The public settings allow 60 calls per portal per rolling minute per server process. All
+callers on that process share the allowance. `PORTAL_RATE_LIMITED` includes
+`retry_after_seconds`, the earliest time to retry based on the current window. A 429
+from Socrata has a separate `SOURCE_RATE_LIMITED` code and includes the source’s wait
+time when the source provides one.
 
 The per-client cap raises the cost of abuse; it does not prevent it. Someone with ten addresses, or one IPv6 block, can still use up the server process's daily allowance. Monitor actual usage and billing rather than treating these caps as a guaranteed budget.
 

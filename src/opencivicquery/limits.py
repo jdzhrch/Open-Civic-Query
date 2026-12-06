@@ -4,6 +4,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
+from math import ceil
 
 from opencivicquery.models import UsageLimits
 
@@ -14,9 +15,12 @@ CATALOG_KEY = "catalog"
 class UsageLimitExceeded(RuntimeError):
     """A usage cap refused the call before it reached any data source."""
 
-    def __init__(self, message: str, *, code: str) -> None:
+    def __init__(
+        self, message: str, *, code: str, retry_after_seconds: int | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.retry_after_seconds = retry_after_seconds
 
 
 class UsageLimiter:
@@ -71,9 +75,13 @@ class UsageLimiter:
         while window and now - window[0] >= 60.0:
             window.popleft()
         if len(window) >= self._limits.per_portal_per_minute:
+            retry_after = ceil(60.0 - (now - window[0]))
             raise UsageLimitExceeded(
-                f"Too many requests to {portal_key} in the last minute. Wait and retry.",
+                f"This server process allows {self._limits.per_portal_per_minute} calls "
+                f"to {portal_key} per rolling minute across all callers. "
+                f"Wait at least {retry_after} seconds before retrying.",
                 code="PORTAL_RATE_LIMITED",
+                retry_after_seconds=retry_after,
             )
 
         window.append(now)

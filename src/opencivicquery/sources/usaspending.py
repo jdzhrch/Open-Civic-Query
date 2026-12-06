@@ -68,7 +68,7 @@ AWARD_TYPE_LABELS = {
     "other": "other financial assistance",
 }
 
-_SHARED_HEAD = ("Award ID", "Recipient Name", "Recipient UEI")
+_SHARED_HEAD = ("Award ID", "Recipient Name", "Recipient UEI", "Recipient DUNS Number")
 _SHARED_TAIL = (
     "Awarding Agency",
     "Awarding Sub Agency",
@@ -191,11 +191,9 @@ KEYWORD_WARNING = (
 # use codes or abbreviations, or lack meaningful information.
 
 RECIPIENT_WARNING = (
-    "Recipient search finds the text anywhere in the recipient's name or its parent "
-    "company's name, even inside a longer word, and also matches UEI and DUNS numbers. On "
-    "2026-11-20, RAND in Massachusetts grants for fiscal 2025 matched only Brandeis "
-    "University. It can also miss awards made under a different legal name. Check "
-    "Recipient Name in every row."
+    "OpenCivicQuery checks the recipient on each award for whole words in its name or an "
+    "exact UEI or DUNS. A name search may include several legal entities and miss awards "
+    "under aliases. Confirm the recipient name and identifier before attributing amounts."
 )
 # official: spending_by_award.md, recipient_search_text: "Text searched across a recipient's
 # name, UEI, and DUNS". checked 2026-11-20: usaspending-api _RecipientSearchText also
@@ -394,6 +392,24 @@ def _recipient_is(row: dict[str, Any], name: str) -> bool:
     return isinstance(recipient, str) and recipient.strip().upper() == name
 
 
+def _recipient_rows(rows: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
+    term = name.casefold()
+    whole_words = re.compile(rf"(?<!\w){re.escape(term)}(?!\w)")
+    matched = []
+    for row in rows:
+        recipient = row["Recipient Name"]
+        identifiers = (row["Recipient UEI"], row["Recipient DUNS Number"])
+        if any(
+            isinstance(value, str) and value.strip().casefold() == term
+            for value in identifiers
+        ) or (
+            isinstance(recipient, str)
+            and whole_words.search(" ".join(recipient.split()).casefold())
+        ):
+            matched.append(row)
+    return matched
+
+
 def warnings_for(
     award_type: str,
     *,
@@ -545,7 +561,49 @@ class USAspending:
         async def run() -> Lookup:
             payload = await self._http.json("POST", _SEARCH_ENDPOINT, json_body=body)
             rows, has_next, missing_fields = _rows(payload, fields, SORT_FIELD[kind])
+            before_filter = len(rows)
+            identity_fields_missing = name is not None and bool(
+                {"Recipient Name", "Recipient UEI", "Recipient DUNS Number"}
+                .intersection(missing_fields)
+            )
+            if name is not None:
+                rows = _recipient_rows(rows, name)
             updated = await self._last_updated()
+            warnings = warnings_for(
+                kind,
+                keywords=words is not None,
+                recipient=name is not None,
+                place=state_code is not None,
+                rows=rows,
+                updated=updated is not None,
+            )
+            if before_filter > len(rows):
+                if not rows:
+                    warnings.remove(NO_MATCH_WARNING)
+                warnings.insert(
+                    0,
+                    f"Excluded {before_filter - len(rows)} upstream matches without a "
+                    "whole-word recipient name or exact recipient identifier match.",
+                )
+            if not rows and has_next and name is not None:
+                if NO_MATCH_WARNING in warnings:
+                    warnings.remove(NO_MATCH_WARNING)
+                warnings.insert(
+                    0,
+                    "No verified recipient matches on the page returned by USAspending. "
+                    "Other upstream pages may contain matches. Try a UEI or the legal name.",
+                )
+            if identity_fields_missing:
+                warnings.insert(
+                    0,
+                    "USAspending omitted recipient identity fields from one or more awards. "
+                    "Some matches may be missing from these results.",
+                )
+            completeness = Completeness.COMPLETE
+            if has_next:
+                completeness = Completeness.TRUNCATED
+            elif identity_fields_missing:
+                completeness = Completeness.LIMITED
             schema = {"fields": list(fields), "missing_fields": missing_fields}
             result = SourceQueryResult(
                 dataset_id=f"spending_by_award/{kind}",
@@ -559,7 +617,7 @@ class USAspending:
                 query_url=None,
                 rows=rows,
                 returned_row_count=len(rows),
-                completeness=Completeness.TRUNCATED if has_next else Completeness.COMPLETE,
+                completeness=completeness,
                 source_updated_at=updated,
                 schema_sha256=hashlib.sha256(
                     json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()
@@ -568,13 +626,12 @@ class USAspending:
             return Lookup(
                 result=result,
                 row_grain=ROW_GRAIN,
-                warnings=warnings_for(
-                    kind,
-                    keywords=words is not None,
-                    recipient=name is not None,
-                    place=state_code is not None,
-                    rows=rows,
-                    updated=updated is not None,
+                warnings=warnings,
+                rules=(
+                    ["Confirm the legal recipient and its UEI or DUNS before citing "
+                     "or totaling any amounts from a recipient search."]
+                    if name is not None
+                    else []
                 ),
             )
 

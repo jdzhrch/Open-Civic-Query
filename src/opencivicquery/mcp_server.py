@@ -26,7 +26,7 @@ from opencivicquery.client import ClientIdentity, client_address, identify
 from opencivicquery.config import ConfigurationError, RuntimeSettings, load_deployment
 from opencivicquery.limits import UsageLimiter, UsageLimitExceeded
 from opencivicquery.logging_redaction import install as install_log_redaction
-from opencivicquery.models import QueryRequest
+from opencivicquery.models import MAX_FULL_TEXT_LENGTH, MAX_QUERY_OFFSET, QueryRequest
 from opencivicquery.service import OPEN_ACTOR, CallContext, OpenCivicQueryService
 from opencivicquery.snapshots import FileSnapshotStore, GcsSnapshotStore, SnapshotError
 from opencivicquery.sources.base import PreparedLookup, SourceError, SourceQueryError
@@ -54,7 +54,7 @@ from opencivicquery.sources.nextrequest import MAX_LIMIT as REQUESTS_MAX_LIMIT
 from opencivicquery.sources.nextrequest import MAX_TEXT_LENGTH as REQUESTS_MAX_TEXT
 from opencivicquery.sources.nextrequest import NEXTREQUEST_HOST, RecordsRequests
 from opencivicquery.sources.nonprofits import MAX_NAME_LENGTH as NONPROFIT_MAX_NAME
-from opencivicquery.sources.nonprofits import NONPROFITS_HOST, NonprofitExplorer
+from opencivicquery.sources.nonprofits import MAX_SEARCH_PAGE, NONPROFITS_HOST, NonprofitExplorer
 from opencivicquery.sources.openstates import MAX_SPONSOR_LENGTH as STATE_MAX_SPONSOR
 from opencivicquery.sources.openstates import MAX_TEXT_LENGTH as STATE_MAX_TEXT
 from opencivicquery.sources.openstates import OPENSTATES_HOST, OpenStates
@@ -442,7 +442,10 @@ def _known_error(exc: Exception) -> CallToolResult | None:
             }
         )
     if isinstance(exc, UsageLimitExceeded):
-        return _error_result({"code": exc.code, "message": str(exc)})
+        error = {"code": exc.code, "message": str(exc)}
+        if exc.retry_after_seconds is not None:
+            return _error_result({**error, "retry_after_seconds": exc.retry_after_seconds})
+        return _error_result(error)
     if isinstance(exc, SourceQueryError):
         return _error_result(exc.tool_error())
     if isinstance(exc, SourceError):
@@ -698,7 +701,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "states completeness, warnings, methodology, source update time, the public "
             "dataset page, the exact query, a public live-result query_url when the source "
             "supports one, and the URI of an immutable evidence snapshot. If completeness is "
-            "truncated, revise the query or report the limitation. The response also carries "
+            "truncated, apply next_query_args with the original filters and stable order, "
+            "or report the limitation. full_text searches Socrata's index across fields. "
+            "The response also carries "
             "presentation_rules, which govern how you must state its figures to the user; "
             "obey every rule listed there before you write your reply. Failures return "
             "isError=true and an error object with the failure code, message, argument, and "
@@ -715,6 +720,20 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         group_by: Annotated[str | None, CLAUSE_FIELD] = None,
         order_by: Annotated[str | None, CLAUSE_FIELD] = None,
         max_rows: Annotated[int, Field(ge=1, le=5000)] = 1000,
+        offset: Annotated[
+            int,
+            Field(
+                ge=0, le=MAX_QUERY_OFFSET,
+                description="Rows to skip. Reuse the same order_by with a unique tie breaker.",
+            ),
+        ] = 0,
+        full_text: Annotated[
+            str | None,
+            Field(
+                min_length=1, max_length=MAX_FULL_TEXT_LENGTH,
+                description="Plain search terms for Socrata's full-text index across fields.",
+            ),
+        ] = None,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
         service = ctx.request_context.lifespan_context.service
         try:
@@ -726,6 +745,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
                 group_by=group_by,
                 order_by=order_by,
                 max_rows=max_rows,
+                offset=offset,
+                full_text=full_text,
             )
             response = await service.query_dataset(
                 actor_id=_actor_id(settings),
@@ -1085,7 +1106,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         recipient: Annotated[
             str | None,
             Field(
-                description="Part of a recipient or parent company name, or a UEI.",
+                description="Whole words in the recipient's name, or an exact UEI or DUNS.",
                 min_length=1,
                 max_length=MAX_RECIPIENT_LENGTH,
             ),
@@ -1198,7 +1219,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "republishes the IRS list of exempt organizations. Returns each match's EIN, "
             "name, city, and state, in ProPublica's relevance order, at most 25 per call. The "
             "words also match city names, so check each row. Use an EIN with "
-            "get_nonprofit_filings. Same response shape and rules as query_dataset."
+            "get_nonprofit_filings. Use next_query_args with the original name and state "
+            "to fetch the next page. Same response shape and rules as query_dataset."
         ),
     )
     async def search_nonprofits(
@@ -1220,8 +1242,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
                 max_length=2,
             ),
         ] = None,
+        page: Annotated[
+            int,
+            Field(ge=0, le=MAX_SEARCH_PAGE, description="Zero-indexed ProPublica page number."),
+        ] = 0,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
-        arguments = {"name": name, "state": state}
+        arguments = {"name": name, "state": state, "page": page}
         return await run_lookup(
             ctx,
             action="search_nonprofits",

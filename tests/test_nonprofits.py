@@ -129,6 +129,7 @@ async def test_search_sends_plain_words_and_reports_a_partial_page() -> None:
     assert sent.headers["User-Agent"].startswith("OpenCivicQuery/")
     result = found.result
     assert result.completeness == Completeness.TRUNCATED
+    assert result.next_query_args == {"page": 1}
     (row,) = result.rows
     assert row["strein"] == "04-2103580"
     assert row["organization_page_url"].endswith("/nonprofits/organizations/42103580")
@@ -139,6 +140,19 @@ async def test_search_sends_plain_words_and_reports_a_partial_page() -> None:
     assert result.query_url is not None and result.query_url.startswith(
         f"https://{NONPROFITS_HOST}/nonprofits/api/v2/search.json?"
     )
+
+
+@pytest.mark.asyncio
+async def test_nonprofit_search_requests_and_cites_the_final_page() -> None:
+    final = SEARCH | {"cur_page": 1}
+    explorer, requests = explorer_answering(always(httpx.Response(200, json=final)))
+    found = await explorer.search_nonprofits(name="Harvard", state="MA", page=1).run()
+
+    assert dict(requests[0].url.params) == {"q": "Harvard", "state[id]": "MA", "page": "1"}
+    assert found.result.query_url is not None and "page=1" in found.result.query_url
+    assert found.result.next_query_args is None
+    assert found.result.completeness == Completeness.LIMITED
+    assert "page 2 of 2" in found.warnings[0]
 
 
 @pytest.mark.asyncio

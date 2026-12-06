@@ -35,12 +35,14 @@ class SourceQueryError(SourceError):
         argument: str | None = None,
         http_status: int | None = None,
         public_message: str | None = None,
+        retry_after_seconds: int | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.argument = argument
         self.http_status = http_status
         self.public_message = public_message if public_message is not None else message
+        self.retry_after_seconds = retry_after_seconds
 
     def tool_error(self) -> dict[str, Any]:
         return {
@@ -48,6 +50,11 @@ class SourceQueryError(SourceError):
             "message": self.public_message,
             "argument": self.argument,
             "http_status": self.http_status,
+            **(
+                {"retry_after_seconds": self.retry_after_seconds}
+                if self.retry_after_seconds is not None
+                else {}
+            ),
         }
 
 

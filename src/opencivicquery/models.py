@@ -12,6 +12,8 @@ _HOSTNAME = re.compile(
     r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 )
 _SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+MAX_QUERY_OFFSET = 1_000_000
+MAX_FULL_TEXT_LENGTH = 500
 
 
 def normalize_domain(value: str) -> str:
@@ -278,6 +280,8 @@ class QueryRequest(BaseModel):
     group_by: str | None = None
     order_by: str | None = None
     max_rows: int = Field(default=1000, ge=1, le=5000)
+    offset: int = Field(default=0, ge=0, le=MAX_QUERY_OFFSET)
+    full_text: str | None = Field(default=None, min_length=1, max_length=MAX_FULL_TEXT_LENGTH)
 
     @field_validator("domain")
     @classmethod
@@ -299,6 +303,7 @@ class SourceQueryResult(BaseModel):
     source_request_id: str | None = None
     source_etag: str | None = None
     schema_sha256: str
+    next_query_args: dict[str, int] | None = None
 
 
 class SnapshotReference(BaseModel):
@@ -367,6 +372,8 @@ class QueryResponse(BaseModel):
     """Matching source rows behind a truncated result. None when they cannot be counted."""
     truncation_total_unit: Literal["rows"] | None = None
     truncation_evidence: TruncationEvidence | None = None
+    next_query_args: dict[str, int] | None = None
+    """Arguments to change for the next page. Keep the other query arguments the same."""
     snapshot: SnapshotReference
     rows: list[dict[str, Any]]
 

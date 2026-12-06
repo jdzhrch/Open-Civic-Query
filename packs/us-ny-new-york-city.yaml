@@ -6,7 +6,7 @@ pack_id: us-ny-new-york-city
 name: New York City
 platform: socrata
 domain: data.cityofnewyork.us
-checked_on: '2026-10-27'
+checked_on: '2026-12-06'
 datasets:
 - dataset_id: 43nn-pn8j
   name: DOHMH New York City Restaurant Inspection Results
@@ -164,3 +164,135 @@ datasets:
   - boroid holds the codes 1 to 5, and its field description does not name the boroughs. community_district
     holds the numbers 1 to 18 with no borough prefix, and every borough has a district 1, so group it with
     boroid.  # official: boroid description; checked 2026-11-20
+- dataset_id: dg92-zbpx
+  name: City Record Online
+  row_grain: One notice published in the City Record.  # official: dataset and request_id descriptions
+  unique_key: request_id  # official: unique notice identifier
+  default_time_field: start_date  # official: first publication date
+  counting_guidance: Filter type_of_notice_description to the relevant category and count notices.
+    For award notices, report the count as notices. Verify the underlying contract before reporting a
+    count of contracts. Check agency_name values separately for each notice type.  # official: field descriptions
+- dataset_id: k397-673e
+  name: Citywide Payroll Data (Fiscal Year)
+  row_grain: One payroll record for a city employee in a fiscal year.  # official: dataset description
+  default_time_field: fiscal_year  # official: fiscal year
+  geography_fields:
+    work_borough: work_location_borough  # official: primary work location
+  counting_guidance: Filter fiscal_year before totaling regular_gross_paid or total_ot_paid.
+    A count of payroll rows is a payroll record count.  # official: dataset and field descriptions
+  caveats:
+  - NYC redacts names for employees from some agencies.  # official: dataset description, Note 2
+- dataset_id: 2fir-qns4
+  name: "Civilian Complaint Review Board: Police Officers"
+  row_grain: One officer on the NYPD roster that NYPD supplies to CCRB.  # official: dataset description
+  unique_key: tax_id  # official: unique officer identifier
+  counting_guidance: Count distinct tax_id for officers. Complaint counts refer to CCRB complaints since
+    2000. Use active_per_last_reported_status if the question concerns active officers.  # official: dataset and field descriptions
+- dataset_id: 6xgr-kwjq
+  name: "Civilian Complaint Review Board: Allegations Against Police Officers"
+  row_grain: One closed allegation between one complainant and one officer, since 2000.  # official: dataset description
+  unique_key: allegation_record_identity  # official: unique allegation identifier
+  count_distinct_field: complaint_id  # official: complaint identifier
+  count_distinct_unit: distinct complaints
+  counting_guidance: Count rows for allegations, distinct complaint_id for complaints, or distinct
+    tax_id for officers. A complaint may cover several allegations and officers.  # official: dataset and field descriptions
+  caveats:
+  - officer_days_on_force_at_incident counts calendar days of active NYPD service at the incident.
+    The field does not give an appointment date directly.  # official: field description
+- dataset_id: keep-pkmh
+  name: "Civilian Complaint Review Board: Penalties"
+  row_grain: One officer’s recommended and final penalties for a substantiated complaint.  # official: dataset description
+  count_distinct_field: complaint_id  # official: complaint identifier
+  count_distinct_unit: distinct complaints
+  counting_guidance: Count distinct complaint_id for complaints or distinct tax_id for officers.
+    Use the NYPD officer penalty field for the final penalty.  # official: dataset and field descriptions
+- dataset_id: p39r-nm7f
+  name: Enforcement Fines
+  row_grain: One listed Conflicts of Interest Board enforcement action.  # official: dataset description
+  default_time_field: date  # official: date the action was resolved
+  counting_guidance: Count listed actions. Keep fines paid to the Board separate from fines that the
+    Board imposed but did not receive.  # official: dataset and field descriptions
+  caveats:
+  - case_name gives the respondent’s last name. agency gives the current or former employer.  # official: field descriptions
+- dataset_id: ygpa-z7cr
+  name: Housing Maintenance Code Complaints and Problems
+  row_grain: One problem associated with an HPD complaint.  # official: problem_id and complaint_id descriptions
+  unique_key: problem_id  # official: unique problem identifier
+  default_time_field: received_date  # official: date HPD received the complaint
+  geography_fields:
+    borough: borough  # official: complaint borough
+    zip: post_code  # official: complaint zip code
+  count_distinct_field: complaint_id  # official: complaint identifier
+  count_distinct_unit: distinct complaints
+  counting_guidance: Count problem rows for problems, distinct complaint_id for complaints, or distinct
+    building_id for buildings. A complaint reports a condition. HPD records confirmed violations in
+    the separate violations dataset.  # official: dataset and field descriptions for ygpa-z7cr and wvxf-dwi5
+- dataset_id: wvxf-dwi5
+  name: Housing Maintenance Code Violations
+  row_grain: One violation of the Housing Maintenance Code or Multiple Dwelling Law.  # official: dataset description
+  unique_key: violationid  # official: unique violation identifier
+  count_distinct_field: buildingid  # official: unique building identifier
+  count_distinct_unit: distinct buildings
+  counting_guidance: Count rows for violations and distinct buildingid for affected buildings.
+    Use the complaints and problems dataset to count reported complaints.  # official: dataset descriptions
+- dataset_id: tesw-yqqr
+  name: Multiple Dwelling Registrations
+  row_grain: One HPD registration record for a residential building.  # official: dataset and registrationid descriptions
+  unique_key: registrationid  # official: unique registration identifier
+  count_distinct_field: buildingid  # official: identifier of the building that the registration covers
+  count_distinct_unit: distinct buildings
+  counting_guidance: Count distinct buildingid for buildings. Join Registration Contacts on
+    registrationid when the question concerns listed contacts.  # official: field descriptions in both datasets
+  caveats:
+  - Owners must register qualifying buildings on acquisition and each year thereafter.  # official: dataset description
+- dataset_id: feu5-w2e2
+  name: Registration Contacts
+  row_grain: One contact entry on an HPD multiple dwelling registration.  # official: dataset description
+  unique_key: registrationcontactid  # official: unique contact record identifier
+  count_distinct_field: registrationid  # official: registration identifier
+  count_distinct_unit: distinct registrations
+  counting_guidance: Count contact entries for contacts on forms. Count distinct registrationid for
+    registrations and join Multiple Dwelling Registrations to identify buildings.  # official: field descriptions
+  caveats:
+  - On 2026-12-06, type held Agent, CorporateOwner, HeadOfficer, IndividualOwner, JointOwner, Lessee,
+    Officer, Shareholder, and SiteManager. Use these source values for filters.  # checked: grouped query on type
+- dataset_id: bnx9-e6tj
+  name: ACRIS - Real Property Master
+  row_grain: One master record for a real property document in ACRIS.  # official: dataset and record_type descriptions
+  default_time_field: recorded_datetime  # official: legal recording date
+  counting_guidance: Use document_id to link to ACRIS Real Property Parties and Legals. Count distinct
+    document_id if a join introduces repeated documents. document_amt is the principal debt or
+    obligation.  # official: field descriptions
+- dataset_id: 636b-3b5g
+  name: ACRIS - Real Property Parties
+  row_grain: One party record for a real property document in ACRIS.  # official: dataset and record_type descriptions
+  count_distinct_field: document_id  # official: document identifier
+  count_distinct_unit: distinct documents
+  counting_guidance: Count distinct document_id for documents. Use party_type and confirm the role for
+    the document type before assigning a role to a party.  # official: field descriptions
+- dataset_id: 8h5j-fqxa
+  name: ACRIS - Real Property Legals
+  row_grain: One property detail record for a real property document in ACRIS.  # official: dataset and record_type descriptions
+  count_distinct_field: document_id  # official: document identifier
+  count_distinct_unit: distinct documents
+  counting_guidance: Count distinct document_id for documents. Combine borough, block, and lot to
+    identify the tax lot where those three fields are available.  # official: field descriptions
+- dataset_id: 64uk-42ks
+  name: Primary Land Use Tax Lot Output (PLUTO)
+  row_grain: One tax lot in the current PLUTO release.  # official: dataset description
+  geography_fields:
+    borough: borough  # official: borough of the tax lot
+    zip: zipcode  # official: a valid ZIP for one address on the tax lot
+  counting_guidance: A row count gives tax lots. Combine borough, block, and lot for the tax lot
+    identifier. A ZIP code represents one address on a lot that may have several.  # official: field descriptions
+- dataset_id: fmf3-knd8
+  name: City Clerk eLobbyist Data
+  row_grain: One reporting entry in the City Clerk’s export with registration and periodic report fields.
+    # official: dataset and field descriptions; checked 2026-12-06 against the first five rows
+  count_distinct_field: registration_id  # official: identifier of a registration
+  count_distinct_unit: distinct registrations
+  counting_guidance: Count distinct registration_id for registrations and distinct periodic_id
+    for periodic reports. Check periodic_id for duplicates before totaling compensation or
+    expenses.  # official: registration_id, periodic_id, compensation_total, and lobbying_expenses_total descriptions
+  caveats:
+  - A registration can appear on multiple reporting entries.  # checked 2026-12-06: first five rows include one registration on four periods

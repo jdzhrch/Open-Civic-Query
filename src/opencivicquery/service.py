@@ -48,6 +48,8 @@ UPSTREAM_DEADLINE_SECONDS = 60.0
 """Ceiling on all source work for one tool call, so slow upstreams cannot hold an
 instance indefinitely."""
 
+TRUNCATION_COUNT_TIMEOUT_SECONDS = 3.0
+
 _MAX_AUDIT_STRING = 2000
 
 
@@ -587,6 +589,8 @@ class OpenCivicQueryService:
             "requested_group_by": request.group_by,
             "requested_order_by": request.order_by,
             "requested_max_rows": request.max_rows,
+            "requested_offset": request.offset,
+            "requested_full_text": request.full_text,
         }
 
     async def _run_query(
@@ -613,6 +617,16 @@ class OpenCivicQueryService:
                 "counting_guidance": profile.counting_guidance if profile else None,
             }
             result = await self.source.query(request)
+            if request.offset:
+                warnings.append(
+                    f"This page skips the first {request.offset:,} rows. Successive live pages "
+                    "can overlap or miss rows if the source changes."
+                )
+            if request.full_text is not None:
+                warnings.append(
+                    "Socrata full-text search uses an index across fields and can match "
+                    "different forms of a word. Check the fields before attributing a match."
+                )
             truncation_evidence: TruncationEvidence | None = None
             truncation_total: int | None = None
             if result.completeness == Completeness.TRUNCATED:
@@ -620,10 +634,26 @@ class OpenCivicQueryService:
                     "The result reached the row limit. Do not treat the returned rows as a "
                     "complete total."
                 )
-                truncation_evidence = await self._truncation_evidence(
-                    request=request,
-                    reference=result,
+                count_budget = min(
+                    TRUNCATION_COUNT_TIMEOUT_SECONDS,
+                    UPSTREAM_DEADLINE_SECONDS - (perf_counter() - start) - 3.0,
                 )
+                if not request.offset and count_budget > 0:
+                    try:
+                        async with asyncio.timeout(count_budget):
+                            truncation_evidence = await self._truncation_evidence(
+                                request=request,
+                                reference=result,
+                            )
+                    except TimeoutError:
+                        pass
+                if not request.order_by:
+                    warnings.append(
+                        "To paginate, repeat the first page with a stable order_by and a "
+                        "unique tie breaker, such as :id for ungrouped source rows."
+                    )
+                elif result.next_query_args is None:
+                    warnings.append("The maximum paging offset was reached. Narrow the filters.")
                 if truncation_evidence is not None:
                     truncation_total = truncation_evidence.value
                     warnings.append(
@@ -706,6 +736,7 @@ class OpenCivicQueryService:
             methodology=methodology,
             warnings=warnings,
             presentation_rules=contract.rules,
+            next_query_args=result.next_query_args,
             truncation_total=truncation_total,
             truncation_total_unit=(
                 truncation_evidence.unit if truncation_evidence is not None else None
@@ -858,6 +889,7 @@ class OpenCivicQueryService:
             methodology=methodology,
             warnings=found.warnings,
             presentation_rules=found.rules + contract.rules,
+            next_query_args=result.next_query_args,
             snapshot=snapshot_reference,
         )
 

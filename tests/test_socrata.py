@@ -814,7 +814,7 @@ async def test_source_errors_scrub_the_app_token_and_oauth_credentials(
 async def test_retryable_status_is_retried_then_succeeds(respx_mock: respx.MockRouter) -> None:
     route = respx_mock.get(CATALOG).mock(
         side_effect=[
-            httpx.Response(429, headers={"Retry-After": "0"}),
+            httpx.Response(503, headers={"Retry-After": "0"}),
             httpx.Response(200, json=catalog_hit("data.sf.gov")),
         ]
     )
@@ -1082,13 +1082,13 @@ async def test_data_query_is_not_replayed_on_a_server_error(
     await source.close()
 
     assert resource.call_count == 1
-    assert caught.value.code == "SOURCE_UNAVAILABLE"
+    assert caught.value.code == ("SOURCE_TIMEOUT" if status == 504 else "SOURCE_UNAVAILABLE")
     assert caught.value.http_status == status
     assert sleeps == []
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [202, 429, 503])
+@pytest.mark.parametrize("status", [202, 503])
 async def test_data_query_retries_when_socrata_asks_for_it(
     respx_mock: respx.MockRouter, sleeps: list[float], status: int
 ) -> None:
@@ -1113,8 +1113,8 @@ async def test_retry_after_is_honored_and_capped(
     data_query_routes(respx_mock)
     respx_mock.get("https://data.sf.gov/resource/abcd-1234.json").mock(
         side_effect=[
-            httpx.Response(429, headers={"Retry-After": "2"}),
-            httpx.Response(429, headers={"Retry-After": "120"}),
+            httpx.Response(503, headers={"Retry-After": "2"}),
+            httpx.Response(503, headers={"Retry-After": "120"}),
             httpx.Response(200, json=[]),
         ]
     )
@@ -1124,6 +1124,31 @@ async def test_retry_after_is_honored_and_capped(
     await source.close()
 
     assert sleeps == [2.0, 5.0]
+
+
+@pytest.mark.asyncio
+async def test_socrata_passes_through_a_rate_limit_without_retrying(
+    respx_mock: respx.MockRouter, sleeps: list[float]
+) -> None:
+    data_query_routes(respx_mock)
+    route = respx_mock.get("https://data.sf.gov/resource/abcd-1234.json").mock(
+        return_value=httpx.Response(429, headers={"Retry-After": "30"})
+    )
+    source = network(max_attempts=4)
+
+    with pytest.raises(SocrataQueryError) as caught:
+        await source.query(DATA_REQUEST)
+    await source.close()
+
+    assert caught.value.tool_error() == {
+        "code": "SOURCE_RATE_LIMITED",
+        "message": "Socrata rate limited the request. Wait at least 30 seconds before retrying.",
+        "argument": None,
+        "http_status": 429,
+        "retry_after_seconds": 30,
+    }
+    assert route.call_count == 1
+    assert sleeps == []
 
 
 @pytest.mark.asyncio
@@ -1155,12 +1180,12 @@ async def test_data_query_is_not_replayed_after_a_read_timeout(
     )
     source = network(max_attempts=4)
 
-    with pytest.raises(SocrataError) as caught:
+    with pytest.raises(SocrataQueryError) as caught:
         await source.query(DATA_REQUEST)
     await source.close()
 
     assert resource.call_count == 1
-    assert str(caught.value) == "Socrata request failed"
+    assert caught.value.code == "SOURCE_TIMEOUT"
     assert sleeps == []
 
 

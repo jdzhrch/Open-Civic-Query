@@ -5,10 +5,12 @@ import hashlib
 import json
 import re
 import time
+import unicodedata
 from collections import OrderedDict
 from contextlib import suppress
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from math import ceil
 from typing import Any
 
 import httpx
@@ -16,6 +18,7 @@ import httpx
 from opencivicquery import DEFAULT_USER_AGENT
 from opencivicquery.logging_redaction import scrub
 from opencivicquery.models import (
+    MAX_QUERY_OFFSET,
     CatalogEntry,
     Completeness,
     DatasetDescription,
@@ -118,7 +121,25 @@ def build_soql(request: QueryRequest) -> str:
         parts.append(f"GROUP BY {_validate_clause('group_by', request.group_by)}")
     if request.order_by:
         parts.append(f"ORDER BY {_validate_clause('order_by', request.order_by)}")
+    elif request.offset:
+        raise SocrataQueryError(
+            "Set order_by to a stable ordering with a unique tie breaker before using offset.",
+            code="INVALID_QUERY_ARGUMENT",
+            argument="order_by",
+        )
+    if request.full_text is not None:
+        term = request.full_text.strip()
+        if not term or "\\" in term or any(unicodedata.category(c).startswith("C") for c in term):
+            raise SocrataQueryError(
+                "Give full_text as plain search text without backslashes or control characters.",
+                code="INVALID_QUERY_ARGUMENT",
+                argument="full_text",
+            )
+        escaped = term.replace("'", "''")
+        parts.append(f"SEARCH '{escaped}'")
     parts.append(f"LIMIT {request.max_rows + 1}")
+    if request.offset:
+        parts.append(f"OFFSET {request.offset}")
     return " ".join(parts)
 
 
@@ -168,6 +189,18 @@ def _http_date_to_iso(value: str | None) -> str | None:
         return None
     with suppress(TypeError, ValueError):
         return parsedate_to_datetime(value).astimezone(UTC).isoformat()
+    return None
+
+
+def _retry_after_seconds(value: str | None) -> int | None:
+    if value is None:
+        return None
+    if re.fullmatch(r"[0-9]{1,10}", value):
+        return int(value)
+    with suppress(TypeError, ValueError, OverflowError):
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is not None:
+            return max(0, ceil((deadline - datetime.now(UTC)).total_seconds()))
     return None
 
 
@@ -233,14 +266,13 @@ class SocrataNetwork:
         """GET with bounded retries.
 
         Metadata and catalog reads retry on any transient failure. A data query passes
-        idempotent_retries=False: it retries only when Socrata explicitly asks for a retry
-        (202, 429, 503) or the connection never opened, so one expensive query that times
+        idempotent_retries=False: it retries only when Socrata returns 202 or 503
+        or the connection never opened, so one expensive query that times
         out or fails is not replayed four times. The concurrency slot is released while
-        waiting between attempts.
+        waiting between attempts. Pass 429 straight to the caller.
         """
-        retryable_statuses = {202, 429, 500, 502, 503, 504} if idempotent_retries else {
+        retryable_statuses = {202, 500, 502, 503, 504} if idempotent_retries else {
             202,
-            429,
             503,
         }
         last_response: httpx.Response | None = None
@@ -288,6 +320,15 @@ class SocrataNetwork:
                     if attempt + 1 == self._max_attempts or not (
                         idempotent_retries or never_sent
                     ):
+                        if isinstance(exc, httpx.TimeoutException):
+                            raise SocrataQueryError(
+                                "Socrata request timed out.",
+                                code="SOURCE_TIMEOUT",
+                                public_message=(
+                                    "Socrata did not answer in time. Narrow the query with "
+                                    "a date range, an exact value, or a prefix, or retry later."
+                                ),
+                            ) from exc
                         raise SocrataError("Socrata request failed") from exc
                     delay = 0.25 * (2**attempt)
             if last_response is not None:
@@ -312,6 +353,7 @@ class SocrataNetwork:
             # credential forms before either audit logging or a client response.
             message = self._scrub(message)
             status = last_response.status_code
+            retry_after_seconds = None
             code = "SOURCE_UNAVAILABLE"
             public_message = f"Socrata could not complete the request (HTTP {status})."
             if status == 400:
@@ -327,11 +369,22 @@ class SocrataNetwork:
                 code = "DATASET_NOT_FOUND"
             elif status in {401, 403}:
                 code = "SOURCE_ACCESS_DENIED"
+            elif status == 429:
+                code = "SOURCE_RATE_LIMITED"
+                retry_after_seconds = _retry_after_seconds(last_response.headers.get("Retry-After"))
+                public_message = "Socrata rate limited the request."
+                if retry_after_seconds is not None:
+                    public_message += (
+                        f" Wait at least {retry_after_seconds} seconds before retrying."
+                    )
+            elif status == 504:
+                code = "SOURCE_TIMEOUT"
             raise SocrataQueryError(
                 f"{message} (HTTP {status})",
                 code=code,
                 http_status=status,
                 public_message=public_message,
+                retry_after_seconds=retry_after_seconds,
             ) from exc
         return last_response
 
@@ -525,6 +578,12 @@ class SocrataNetwork:
 
         was_truncated = len(payload) > request.max_rows
         rows = payload[: request.max_rows]
+        next_offset = request.offset + len(rows)
+        completeness = Completeness.COMPLETE
+        if was_truncated:
+            completeness = Completeness.TRUNCATED
+        elif request.offset:
+            completeness = Completeness.LIMITED
         last_modified = _http_date_to_iso(response.headers.get("Last-Modified"))
 
         return SourceQueryResult(
@@ -536,7 +595,12 @@ class SocrataNetwork:
             query_url=str(response.request.url),
             rows=rows,
             returned_row_count=len(rows),
-            completeness=(Completeness.TRUNCATED if was_truncated else Completeness.COMPLETE),
+            completeness=completeness,
+            next_query_args=(
+                {"offset": next_offset}
+                if was_truncated and request.order_by and next_offset <= MAX_QUERY_OFFSET
+                else None
+            ),
             source_updated_at=last_modified or _epoch_to_iso(metadata.get("rowsUpdatedAt")),
             source_request_id=response.headers.get("X-Socrata-RequestId"),
             source_etag=response.headers.get("ETag"),
@@ -558,6 +622,7 @@ class SocrataNetwork:
             dataset_id=request.dataset_id,
             select="count(*) AS opencivicquery_total",
             where=request.where,
+            full_text=request.full_text,
             max_rows=1,
         )
         soql = build_soql(count_request)

@@ -159,6 +159,12 @@ def _normalized(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def _without_punctuation(text: str) -> str:
+    return "".join(
+        character for character in text if character.isalnum()
+    ).casefold()
+
+
 def _invalid(argument: str, message: str) -> SourceQueryError:
     return SourceQueryError(
         f"Invalid {argument}",
@@ -340,11 +346,20 @@ def resolve_company(index: _TickerIndex, company: str) -> int:
             ),
         )
     close: list[_Listing] = []
+    punctuation_matches: list[_Listing] = []
     seen: set[int] = set()
+    punctuation_key = _without_punctuation(key)
+    for item in index.listings:
+        if item.cik in seen:
+            continue
+        if punctuation_key and punctuation_key == _without_punctuation(item.title):
+            seen.add(item.cik)
+            punctuation_matches.append(item)
     for item in index.listings:
         if item.cik not in seen and key in item.key:
             seen.add(item.cik)
             close.append(item)
+    close = punctuation_matches + close
     if close:
         shown = close[:MAX_CANDIDATES]
         count = f"{len(shown)} of {len(close)}" if len(close) > len(shown) else f"{len(close)}"

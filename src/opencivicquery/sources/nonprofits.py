@@ -38,6 +38,7 @@ MAX_NAME_LENGTH = 100
 TOTAL_CAP = 10_000
 # checked 2026-11-21: "Foundation" and "Mission | Housing" both reported total_results
 # 10000 over 400 pages, so 10,000 means "at least 10,000".
+MAX_SEARCH_PAGE = TOTAL_CAP // PAGE_SIZE - 1
 
 STATE_CODES = frozenset(
     {
@@ -305,11 +306,16 @@ class NonprofitExplorer:
     def __init__(self, *, client: httpx.AsyncClient | None = None) -> None:
         self._http = FixedHostClient(source_name=SOURCE_NAME, client=client)
 
-    def search_nonprofits(self, *, name: str, state: str | None = None) -> PreparedLookup:
+    def search_nonprofits(
+        self, *, name: str, state: str | None = None, page: int = 0
+    ) -> PreparedLookup:
         """Validate one search without touching the network and return it ready to run."""
         words = validate_name(name)
         code = validate_state(state)
-        params = {"q": words, **({"state[id]": code} if code else {})}
+        if type(page) is not int or not 0 <= page <= MAX_SEARCH_PAGE:
+            raise _invalid("page", f"Give a zero-indexed page from 0 to {MAX_SEARCH_PAGE}.")
+        search_params = {"q": words, **({"state[id]": code} if code else {})}
+        params = {**search_params, **({"page": str(page)} if page else {})}
         url = f"{_API}/search.json?{urlencode(params)}"
 
         async def run() -> Lookup:
@@ -332,7 +338,22 @@ class NonprofitExplorer:
                     ),
                 )
             rows, total, pages = _search_rows(payload)
+            if page:
+                if page >= pages:
+                    raise _invalid("page", "There is no such page for these search filters.")
+                if type(payload.get("cur_page")) is not int or payload["cur_page"] != page:
+                    raise SourceError(f"{SOURCE_NAME} did not confirm the requested page")
+            if not rows and total > 0:
+                raise SourceError(f"{SOURCE_NAME} returned an empty page for a positive total")
+            upstream_has_next = page + 1 < pages
+            has_next = upstream_has_next and page < MAX_SEARCH_PAGE
             at_least = "at least " if total >= TOTAL_CAP else ""
+            if upstream_has_next or total >= TOTAL_CAP or (page == 0 and total > len(rows)):
+                completeness = Completeness.TRUNCATED
+            elif page:
+                completeness = Completeness.LIMITED
+            else:
+                completeness = Completeness.COMPLETE
             result = SourceQueryResult(
                 dataset_id="search",
                 dataset_name=(
@@ -340,24 +361,24 @@ class NonprofitExplorer:
                     f"organizations match{' in ' + code if code else ''}"
                 ),
                 domain=NONPROFITS_HOST,
-                source_url=f"{SEARCH_PAGE}?{urlencode(params)}",
+                source_url=f"{SEARCH_PAGE}?{urlencode(search_params)}",
                 query=urlencode(params),
                 query_url=url,
                 rows=rows,
                 returned_row_count=len(rows),
-                completeness=(
-                    Completeness.TRUNCATED
-                    if pages > 1 or total > len(rows)
-                    else Completeness.COMPLETE
-                ),
+                completeness=completeness,
+                next_query_args={"page": page + 1} if has_next else None,
                 schema_sha256=_schema_hash("search", SEARCH_FIELDS),
             )
-            warnings = [] if rows else [NO_MATCH_WARNING]
-            if total > len(rows):
+            warnings = [NO_MATCH_WARNING] if total == 0 else []
+            if completeness != Completeness.COMPLETE:
                 warnings.append(
                     f"{at_least}{total:,} organizations match; this result shows "
-                    f"ProPublica's first {len(rows)}. Add more of the name or a state to "
-                    "narrow the search."
+                    f"{len(rows)} on page {page + 1} of {pages}."
+                )
+            if not has_next and (upstream_has_next or total >= TOTAL_CAP):
+                warnings.append(
+                    "ProPublica caps this search at 10,000 results. Narrow the filters."
                 )
             warnings += [SEARCH_MATCH_WARNING, SEARCH_SCOPE_WARNING]
             return Lookup(
@@ -368,7 +389,7 @@ class NonprofitExplorer:
             )
 
         return PreparedLookup(
-            host=NONPROFITS_HOST, arguments={"name": words, "state": code}, run=run
+            host=NONPROFITS_HOST, arguments={"name": words, "state": code, "page": page}, run=run
         )
 
     def get_filings(self, *, ein: str) -> PreparedLookup:

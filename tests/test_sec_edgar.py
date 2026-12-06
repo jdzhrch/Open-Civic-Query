@@ -366,6 +366,18 @@ async def test_a_near_name_lists_close_candidates_and_the_ticker_file_limit() ->
 
 
 @pytest.mark.asyncio
+async def test_a_company_name_with_different_punctuation_suggests_its_cik() -> None:
+    edgar, requests = edgar_answering()
+
+    with pytest.raises(SourceQueryError) as caught:
+        await edgar.find_filings(company="Apple, Inc.").run()
+
+    assert caught.value.code == "NOT_FOUND"
+    assert "Apple Inc. (CIK 0000320193, ticker AAPL)" in caught.value.public_message
+    assert [str(request.url) for request in requests] == [TICKERS_URL]
+
+
+@pytest.mark.asyncio
 async def test_candidates_are_capped_at_ten_and_one_cik_appears_once() -> None:
     many = {
         str(index): {"cik_str": 5000 + index, "ticker": f"P{index}", "title": f"Pine {index}"}

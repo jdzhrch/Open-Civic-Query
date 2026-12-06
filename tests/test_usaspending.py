@@ -39,6 +39,7 @@ CONTRACT = {
     "Award ID": "1605JW21C0005",
     "Recipient Name": "MINACT, INC",
     "Recipient UEI": "K975UYPPLHD7",
+    "Recipient DUNS Number": None,
     "Award Amount": 98395863.72,
     "Total Outlays": 97340157.36,
     "Description": "JOB CORPS IS A VOCATIONAL TRAINING PROGRAM FOR YOUTH.",
@@ -131,6 +132,7 @@ async def test_the_request_body_is_exact_and_recorded_as_the_query() -> None:
             "Award ID",
             "Recipient Name",
             "Recipient UEI",
+            "Recipient DUNS Number",
             "Award Amount",
             "Total Outlays",
             "Description",
@@ -183,6 +185,32 @@ async def test_the_request_body_is_exact_and_recorded_as_the_query() -> None:
         FRESHNESS_WARNING,
         SUBAWARD_WARNING,
     ]
+
+
+@pytest.mark.asyncio
+async def test_recipient_requires_whole_words_or_an_exact_identifier() -> None:
+    brandeis = CONTRACT | {"Recipient Name": "BRANDEIS UNIVERSITY"}
+    rand = CONTRACT | {"Recipient Name": "THE RAND CORPORATION"}
+    source, _ = source_answering(httpx.Response(200, json=page(brandeis, rand)))
+    found = await source.search_awards(**(CONTRACT_SEARCH | {"recipient": "RAND"})).run()
+    assert [row["Recipient Name"] for row in found.result.rows] == ["THE RAND CORPORATION"]
+    assert found.warnings[0].startswith("Excluded 1 upstream")
+
+    for identifier in ("K975UYPPLHD7", "012345678"):
+        identified = CONTRACT | {"Recipient DUNS Number": "012345678"}
+        source, _ = source_answering(httpx.Response(200, json=page(identified)))
+        found = await source.search_awards(**(CONTRACT_SEARCH | {"recipient": identifier})).run()
+        assert len(found.result.rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_verified_awards_on_first_page_does_not_rule_out_other_pages() -> None:
+    brandeis = CONTRACT | {"Recipient Name": "BRANDEIS UNIVERSITY"}
+    source, _ = source_answering(httpx.Response(200, json=page(brandeis, has_next=True)))
+    found = await source.search_awards(**(CONTRACT_SEARCH | {"recipient": "RAND"})).run()
+    assert found.result.rows == []
+    assert found.result.completeness == Completeness.TRUNCATED
+    assert "Other upstream pages may contain matches" in found.warnings[0]
 
 
 @pytest.mark.asyncio
