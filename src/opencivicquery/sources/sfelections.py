@@ -36,6 +36,7 @@ USER_AGENT = (
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 ROW_BUDGET = 30_000
 _PACING = LookupPacing(SOURCE_NAME)
+_MEASURE_NAMES = "measure proposition prop"
 _FORMATS = {
     "pdf": "PDF",
     "xls": "Excel",
@@ -428,6 +429,12 @@ def parse_summary(body: str, election_date: date) -> tuple[list[dict], list[dict
     return turnout, contests
 
 
+def _match_text(name: str) -> str:
+    """Let a measure answer to the names reporters use for it: proposition, prop, measure."""
+    first = name.split(maxsplit=1)[0].casefold()
+    return f"{name} {_MEASURE_NAMES}" if first in ("measure", "proposition") else name
+
+
 def _office_key(name: str) -> str:
     name = normalized_words(_VOTE_FOR_LABEL.sub("", name))
     supervisor = _SUPERVISOR.fullmatch(name)
@@ -685,11 +692,18 @@ class SfElections:
         await self._pacing.wait_between_requests()
         body = await read_archive(self._http, url, "application/xml")
         turnout, contests = parse_summary(body or "", election)
-        matches = [row for row in contests if matches_words(row["contest_name"], words)]
+        matches = [
+            row for row in contests if matches_words(_match_text(row["contest_name"]), words)
+        ]
         rows, omitted = _limit_summary(turnout, matches)
         warnings = []
         if words and not matches:
-            warnings.append("No contest names match every search word. The result shows turnout.")
+            names = ", ".join(row["contest_name"] for row in contests)
+            warnings.append(
+                "No contest names match every search word. The result shows turnout. "
+                "The file names a ballot measure by its letter or number only, such as "
+                f"MEASURE K. Its contests are: {names}."
+            )
         if omitted:
             names = ", ".join(row["contest_name"] for row in omitted)
             warnings.append(f"The 30,000-character row limit cut these contests: {names}.")

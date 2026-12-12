@@ -1768,7 +1768,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         contest: Annotated[
             str | None,
             Field(
-                description="Words that must all appear in the contest name.",
+                description=(
+                    "Words that must all appear in the contest name. The file names a local "
+                    "ballot measure by letter, such as MEASURE K, and a state measure by "
+                    "number, such as PROPOSITION 36. Proposition K or Prop K also finds "
+                    "MEASURE K. Measure titles are not in the file."
+                ),
                 min_length=1,
                 max_length=ARCHIVE_MAX_TEXT,
             ),

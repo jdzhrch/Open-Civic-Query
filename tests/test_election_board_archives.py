@@ -788,3 +788,45 @@ async def test_election_lookup_holds_queue_through_the_summary_request(monkeypat
             finish_xml.set()
             await summary
     assert sent == ["/results/20241105w/detail.html", "/results/20241105/data/20241203/summary.xml"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("contest", "found"),
+    [
+        ("Proposition K", ["MEASURE K"]),
+        ("prop k", ["MEASURE K"]),
+        ("measure K", ["MEASURE K"]),
+        ("prop 3", ["PROPOSITION 3"]),
+        ("measure 36", ["PROPOSITION 36"]),
+        ("proposition mayor", []),
+    ],
+)
+async def test_measures_answer_to_proposition_and_prop(contest, found):
+    xml = NOVEMBER_XML.replace('contestId="MAYOR', 'contestId="MEASURE K', 1).replace(
+        'contestId="MEMBER, BOARD OF SUPERVISORS, DISTRICT 5', 'contestId="PROPOSITION 3', 1
+    )
+    assert 'contestId="MEASURE K' in xml and 'contestId="PROPOSITION 3' in xml
+    xml = (
+        xml.replace('contestId="PROPOSITION 3', 'contestId="PROPOSITION 36', 1)
+        if "36" in contest
+        else xml
+    )
+
+    def handler(request):
+        if request.url.path.endswith("detail.html"):
+            return httpx.Response(200, text=NOVEMBER_DETAIL)
+        return httpx.Response(200, text=xml)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = (
+            await SfElections(client=client, pacing=Clock().pacing())
+            .get_summary(election_date="2024-11-05", contest=contest)
+            .run()
+        )
+    names = [row["contest_name"] for row in result.result.rows if row["row_type"] == "contest"]
+    assert names == found
+    warnings = " ".join(result.warnings)
+    if not found:
+        assert "Its contests are: MEASURE K" in warnings
+        assert "such as MEASURE K" in warnings

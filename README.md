@@ -263,7 +263,10 @@ selection. The results page also gives access to ballot images and documentation
 registration, turnout, precinct counts, total votes, and votes and percentages for each
 choice. It includes undervotes, overvotes, and the vote-for count when the XML gives them.
 Named write-ins break down the aggregate write-in count when the XML lists them.
-The 30,000-character row limit cuts whole contests and reports their names. A
+The 30,000-character row limit cuts whole contests and reports their names. The file
+names a local measure by letter, such as MEASURE K, and a state measure by number; a
+`contest` search for Proposition K or Prop K also finds MEASURE K, and a search that
+matches nothing lists the contests in the file. A
 preliminary release gives an unofficial count. Ranked-choice summary votes are first
 choices. Use the same release’s ranked-choice rounds to establish the winner.
 
