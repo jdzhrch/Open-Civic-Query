@@ -1,6 +1,6 @@
 # San Francisco request channels
 
-This table lists where to send a public records request or a press question to 53 San Francisco agencies and offices: city and county departments, plus the Superior Court, the County Transportation Authority, the Housing Authority, the San Francisco Health Plan, and San Francisco State University. Every entry comes from the agency's own official page, named in the Source column.
+This table lists where to send a public records request or a press question to 59 San Francisco agencies and offices: city and county departments, plus the Superior Court, the County Transportation Authority, the Housing Authority, the San Francisco Health Plan, and San Francisco State University. Every entry comes from the agency's own official page, named in the Source column.
 
 ## How to use this table
 
@@ -20,6 +20,7 @@ This table lists where to send a public records request or a press question to 5
 | San Francisco Animal Care and Control | Records request | Not found | https://www.sfanimalcare.org/contact/ | 2026-11-25 | The site refused program requests, so the page could not be read. Check it in a browser. |
 | San Francisco Arts Commission | Press office | Not found | https://www.sf.gov/departments--arts-commission | 2026-11-25 | Page labels no media contact. General art-info@sfgov.org, 415-252-2266, not labeled for media. |
 | San Francisco Board of Supervisors | Records request | board.of.supervisors@sfgov.org | https://www.sf.gov/departments--board-supervisors | 2026-11-25 | The board's general mailbox. |
+| San Francisco Board of Supervisors members' offices | Press office | Not found | https://www.sf.gov/departments--board-supervisors | 2026-12-11 | Each supervisor's profile page, linked from the board's page, lists an office mailbox (such as chanstaff@sfgov.org) and phone, not labeled for media. Records requests for a supervisor's office go to the board's mailbox. |
 | San Francisco City Attorney's Office | Press office | Not found | https://www.sf.gov/cityattorney | 2026-11-25 | Page labels no media contact. General cityattorney@sfcityatty.org, 415-554-4700, not labeled for media. |
 | San Francisco City Attorney's Office | Records request | public.records@sfcityatty.org | https://www.sf.gov/city-attorney-public-records-requests | 2026-11-25 | Requests by email. |
 | San Francisco Controller's Office | Press office | con.media@sfgov.org | https://media.api.sf.gov/documents/Six-Month_Report_FY25-26_FINAL.pdf | 2026-11-26 | Taken from the contact box of an official report PDF; the department's web page lists no media contact. |
@@ -53,8 +54,8 @@ This table lists where to send a public records request or a press question to 5
 | San Francisco Housing Authority | Records request | publicrecords@sfha.org | https://sfha.org/contact | 2026-11-25 | One mailbox serves media and records requests. |
 | San Francisco Human Rights Commission | Records request | https://sanfrancisco.nextrequest.com/requests/new?dept_id=25089 ; HRC.PublicRecords@sfgov.org | https://www.sf.gov/departments--human-rights-commission | 2026-11-25 | |
 | San Francisco Human Services Agency | Press office | Not found | https://www.sfhsa.org/ | 2026-11-25 | Page labels no media contact. General line (415) 557-5000. |
-| San Francisco International Airport | Press office | Not found | https://www.flysfo.com/ (could not be opened by the checking tool) | 2026-11-25 | The airport's site could not be opened by the checking tool, and sf.gov has no airport media page. Check flysfo.com in a browser. |
-| San Francisco International Airport | Records request | Not found | https://www.flysfo.com/ (could not be opened by the checking tool) | 2026-11-25 | The airport's site could not be opened by the checking tool, and sf.gov has no airport records page at the addresses tried. Check flysfo.com in a browser. |
+| San Francisco International Airport | Press office | marcom@flysfo.com | https://www.flysfo.com/about/media | 2026-12-11 | The media page offers this mailbox for story ideas and labels no other media contact. |
+| San Francisco International Airport | Records request | No role-based channel published | https://www.flysfo.com/about/public-records-request | 2026-12-11 | Page sends records requests by email to one named person. |
 | San Francisco Juvenile Probation Department | Press office | Not found | https://www.sf.gov/departments--juvenile-probation-department | 2026-11-25 | Page labels no media contact. General JUV-generalinquiry@sfgov.org, 415-753-7800, not labeled for media. |
 | San Francisco Mayor's Office | Press office | Mayorspressoffice@sfgov.org | https://www.sf.gov/departments/mayors-office | 2026-11-25 | |
 | San Francisco Mayor's Office | Records request | mayorsunshinerequests@sfgov.org | https://www.sf.gov/departments--office-mayor | 2026-11-25 | |
@@ -63,12 +64,17 @@ This table lists where to send a public records request or a press question to 5
 | San Francisco Mayor's Office of Housing and Community Development | Records request | https://sanfrancisco.nextrequest.com/requests/new?dept_id=33459 | https://www.sf.gov/departments--mayors-office-housing-and-community-development | 2026-11-25 | City portal. |
 | San Francisco Municipal Transportation Agency | Press office | mediarelations@sfmta.com | https://www.sfmta.com/sfmta-press-center | 2026-11-25 | |
 | San Francisco Municipal Transportation Agency | Records request | https://sanfrancisco.nextrequest.com/requests/new/?dept_id=10322 | https://www.sfmta.com/public-records-requests | 2026-11-25 | City portal. |
+| San Francisco Office of Cannabis | Records request | officeofcannabis@sfgov.org | https://www.sf.gov/departments--office-cannabis | 2026-12-11 | The office's general mailbox. |
 | San Francisco Office of Civic Engagement and Immigrant Affairs | Press office | Not found | https://www.sf.gov/oceia-about | 2026-11-25 | Page labels no media contact. General civic.engagement@sfgov.org, not labeled for media; the page shows two different phone numbers (415-554-0600 and 415-581-2360). |
 | San Francisco Office of Contract Administration | Records request | https://sanfrancisco.nextrequest.com/requests/new?dept_id=12073 | https://sf.gov/departments/city-administrator/office-contract-administration | 2026-11-25 | City portal. |
 | San Francisco Office of Economic and Workforce Development | Press office | oewdpress@sfgov.org | https://www.sf.gov/departments--office-economic-and-workforce-development | 2026-11-25 | |
 | San Francisco Office of Economic and Workforce Development | Records request | oewd.sunshine@sfgov.org | https://www.sf.gov/departments/office-economic-and-workforce-development | 2026-11-25 | |
 | San Francisco Office of Labor Standards Enforcement | Press office | Not found | https://www.sf.gov/departments--office-labor-standards-enforcement | 2026-11-25 | Page labels no media contact and points to a general contact page. |
+| San Francisco Office of Resilience and Capital Planning | Press office | Not found | https://www.sf.gov/department-office-of-resilience-and-capital-planning | 2026-12-11 | Page labels no media contact. Its former site, onesanfrancisco.org, is archived. |
+| San Francisco Office of Resilience and Capital Planning | Records request | cpp-admin@sfgov.org | https://www.sf.gov/department-office-of-resilience-and-capital-planning | 2026-12-11 | |
 | San Francisco Office of Small Business | Press office | Not found | https://www.sf.gov/departments--office-economic-and-workforce-development--office-small-business | 2026-11-25 | Page labels no media contact. General sfosb@sfgov.org, 415-554-6134, not labeled for media. |
+| San Francisco Office of the Assessor-Recorder | Press office | Not found | https://www.sf.gov/departments--assessor-recorder | 2026-12-11 | Page labels no media contact. General assessor@sfgov.org, not labeled for media. |
+| San Francisco Office of the Assessor-Recorder | Records request | asrpra@sfgov.org | https://www.sf.gov/public-records-request | 2026-12-11 | General questions go to assessor@sfgov.org. |
 | San Francisco Office of the Chief Medical Examiner | Press office | Not found | https://www.sf.gov/departments--city-administrator--office-chief-medical-examiner | 2026-11-25 | Page labels no media contact. General OCME@sfgov.org, 415-641-3600, not labeled for media. |
 | San Francisco Office of the Chief Medical Examiner | Records request | OCME@sfgov.org | https://www.sf.gov/departments--city-administrator--office-chief-medical-examiner | 2026-11-25 | The office's general mailbox. |
 | San Francisco Office of the City Administrator | Press office | Not found | https://www.sf.gov/departments--city-administrator | 2026-11-25 | Page labels no media contact. General city.administrator@sfgov.org, 628-652-1300, not labeled for media. |
@@ -77,9 +83,12 @@ This table lists where to send a public records request or a press question to 5
 | San Francisco Office of Transgender Initiatives | Press office | Not found | https://www.sf.gov/departments--city-administrator--office-transgender-initiatives | 2026-11-25 | Page labels no media contact. General Transcitysf@sfgov.org, 415-671-3073, not labeled for media. |
 | San Francisco PermitSF | Press office | Not found | https://www.sf.gov/permitting | 2026-11-25 | Page labels no press contact for PermitSF. The Department of Building Inspection and the Mayor's Office list their own press mailboxes. |
 | San Francisco Planning Department | Press office | CPC.Media@sfgov.org | https://sfplanning.org/newsroom | 2026-11-25 | The newsroom page looked out of date when checked. |
+| San Francisco Planning Department | Records request | https://sanfrancisco.nextrequest.com/requests/new | https://sfplanning.org/contact-us | 2026-12-11 | City portal. Planning and the Department of Building Inspection share one request process: choose "SF Planning & Department of Building Inspection" as the department. |
 | San Francisco Police Department | Press office | sfpdmediarelations@sfgov.org ; 1-415-837-7395 | https://www.sanfranciscopolice.org/media-relations-unit | 2026-11-25 | |
 | San Francisco Police Department | Records request | https://sanfranciscopd.govqa.us/WEBAPP/_rs/supporthome.aspx | https://www.sanfranciscopolice.org/node/741 | 2026-11-25 | The department's own portal. Records of complaints about police belong to the Department of Police Accountability. |
 | San Francisco Public Defender's Office | Press office | PDR-MediaRelations@sfgov.org | http://sfpublicdefender.org/ | 2026-11-25 | |
+| San Francisco Public Library | Press office | publicaffairs@sfpl.org ; (415) 557-4277 | https://sfpl.org/about-us/press-room | 2026-12-11 | |
+| San Francisco Public Library | Records request | https://sanfrancisco.nextrequest.com/requests/new?dept_id=7402 | https://sanfrancisco.nextrequest.com/ | 2026-12-11 | City portal. The library is one of the portal's departments. |
 | San Francisco Public Utilities Commission | Press office | 415-554-3289 ; info@sfwater.org | https://www.sfpuc.gov/about-us/contact-us | 2026-11-25 | Shared by general inquiries and media. |
 | San Francisco Public Works | Press office | No role-based channel published | https://sfpublicworks.org/about/media-inquiries | 2026-11-25 | Page names one person for media inquiries. |
 | San Francisco Public Works | Records request | http://sfpublicworks.org/records ; (628) 271-2888 | https://sfpublicworks.org/services/public-records-request | 2026-11-25 | |
@@ -92,4 +101,6 @@ This table lists where to send a public records request or a press question to 5
 | San Francisco Superior Court | Press office | media@sftc.org | https://sf.courts.ca.gov/general-information/media-information | 2026-11-25 | |
 | San Francisco Unified School District | Press office | newsline@sfusd.edu ; (415) 241-6565 | https://www.sfusd.edu/about-sfusd/sfusd-news/press-releases | 2026-11-25 | |
 | San Francisco Unified School District | Records request | publicinfo@sfusd.edu | https://www.sfusd.edu/about-sfusd/contact-us | 2026-11-25 | |
+| San Francisco Veterans Affairs Council | Press office | Not found | https://www.sf.gov/departments--veterans-affairs-council | 2026-12-11 | Page labels no media contact. Formerly the Veterans Affairs Commission. |
+| San Francisco Veterans Affairs Council | Records request | No role-based channel published | https://www.sf.gov/departments--veterans-affairs-council | 2026-12-11 | Page sends records requests to the council secretary by name. |
 | San Francisco Youth Commission | Records request | Board.of.Supervisors@sfgov.org | https://www.sf.gov/department-youth-commission-executive-committee | 2026-11-25 | The Youth Commission sits under the Board of Supervisors, so requests go to the board's mailbox. |
