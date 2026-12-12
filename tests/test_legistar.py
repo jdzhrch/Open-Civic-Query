@@ -78,6 +78,12 @@ MATTER = {
 }
 
 
+@pytest.fixture(autouse=True)
+def no_request_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep response fixtures fast; test_legistar_access checks the request interval."""
+    monkeypatch.setattr(legistar_module, "REQUEST_INTERVAL_SECONDS", 0.0)
+
+
 def legistar_answering(
     route: Callable[[httpx.Request], httpx.Response],
 ) -> tuple[Legistar, list[httpx.Request]]:
@@ -111,7 +117,7 @@ async def test_find_meetings_sends_one_bounded_filter_and_detects_truncation() -
     (sent,) = requests
     assert sent.url.host == LEGISTAR_HOST
     assert sent.url.path == "/v1/oakland/events"
-    assert sent.headers["User-Agent"].startswith("OpenCivicQuery/")
+    assert sent.headers["User-Agent"] == legistar_module.USER_AGENT
     assert dict(sent.url.params) == {
         "$filter": (
             "EventDate ge datetime'2026-11-01' and EventDate lt datetime'2026-11-20' "

@@ -20,7 +20,6 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from opencivicquery import __version__
 from opencivicquery.models import Completeness
 from opencivicquery.sources import legistar as legistar_module
 from opencivicquery.sources import legistar_pages as pages
@@ -115,6 +114,12 @@ def matter_page(file: str) -> str:
     html = page("legislation_detail")
     assert html.count("<font>260875</font>") == 1
     return html.replace("<font>260875</font>", f"<font>{file}</font>")
+
+
+@pytest.fixture(autouse=True)
+def no_request_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep page fixtures fast; test_legistar_access checks the request interval."""
+    monkeypatch.setattr(legistar_module, "REQUEST_INTERVAL_SECONDS", 0.0)
 
 
 class Site:
@@ -626,7 +631,7 @@ async def test_a_stale_api_copy_is_answered_from_the_search_and_matter_pages() -
         "GUID": "12FF587B-F263-408F-B47C-1632D615BDCB",
     }
     assert {request.headers["user-agent"] for request in site.requests} == {
-        f"OpenCivicQuery/{__version__} (+https://github.com/jdzhrch/opencivicquery)"
+        legistar_module.USER_AGENT
     }
 
     result = found.result

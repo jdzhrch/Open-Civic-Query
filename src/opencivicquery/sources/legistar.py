@@ -45,6 +45,11 @@ logger = logging.getLogger(__name__)
 LEGISTAR_HOST = "webapi.legistar.com"
 _BASE = f"https://{LEGISTAR_HOST}/v1"
 SOURCE_NAME = "Legistar Web API"
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+REQUEST_INTERVAL_SECONDS = 1.0
 
 MAX_REPLY_ROWS = 1000
 # official: webapi.legistar.com/Home/Examples, "queries replies are limited to 1000
@@ -1045,14 +1050,25 @@ class Legistar:
         tokens: Mapping[str, str] | None = None,
         today: Callable[[], date] = date.today,
     ) -> None:
-        self._http = FixedHostClient(source_name=SOURCE_NAME, client=client)
+        self._http = FixedHostClient(source_name=SOURCE_NAME, client=client, user_agent=USER_AGENT)
         self._today = today
         self._page_lock = asyncio.Lock()
+        self._request_lock = asyncio.Lock()
+        self._next_request_at = 0.0
         self._tokens: dict[str, str] = {}
         for name, token in (tokens or {}).items():
             if not _CLIENT.match(name) or not _TOKEN.match(token):
                 raise ValueError("A Legistar token needs a valid client name and token text")
             self._tokens[name] = token
+
+    async def _wait_for_request(self) -> None:
+        """Space request starts across every client, API resource, and public page."""
+        async with self._request_lock:
+            loop = asyncio.get_running_loop()
+            wait = self._next_request_at - loop.time()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._next_request_at = loop.time() + REQUEST_INTERVAL_SECONDS
 
     def _client_warnings(self, client: str) -> list[str]:
         """Caveats that depend on the client rather than on the result."""
@@ -1067,6 +1083,7 @@ class Legistar:
         public_url = f"{url}?{urlencode(params)}" if params else url
         token = self._tokens.get(client)
         sent = {**params, "token": token} if token else params
+        await self._wait_for_request()
         status, content = await self._http.send("GET", url, params=sent or None)
         try:
             payload = json.loads(content) if content else None
@@ -1374,6 +1391,7 @@ class Legistar:
 
     async def _calendar_prefix(self, page_url: str) -> str:
         """The site's settings number, which its calendar cookies carry in their names."""
+        await self._wait_for_request()
         status, headers, _ = await self._http.send_with_headers(
             "GET", page_url, headers={"Accept": "text/html"}
         )
@@ -1394,6 +1412,7 @@ class Legistar:
             f"Setting-{prefix}-ASP.calendar_aspx.gridCalendar.SortExpression="
             f"MeetingStartDate {order}"
         )
+        await self._wait_for_request()
         status, content = await self._http.send(
             "GET", page_url, headers={"Accept": "text/html", "Cookie": cookie}
         )
@@ -1443,6 +1462,9 @@ class Legistar:
         headers = {"Accept": "text/html"}
         if jar:
             headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in jar.items())
+        if steps is not None:
+            steps.network = "request pacing"
+        await self._wait_for_request()
         if steps is not None:
             # Until the first network event, the request waits for a pooled connection.
             steps.network = "connection pool"
