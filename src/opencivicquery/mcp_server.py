@@ -35,6 +35,14 @@ from opencivicquery.sources.boarddocs import DEFAULT_LIMIT as BOARD_DEFAULT_LIMI
 from opencivicquery.sources.boarddocs import MAX_LIMIT as BOARD_MAX_LIMIT
 from opencivicquery.sources.census_data import CENSUS_DATA_HOST, MAX_VARIABLES, CensusData
 from opencivicquery.sources.census_geocoder import MAX_ADDRESS_LENGTH, CensusGeocoder
+from opencivicquery.sources.checkbook_nyc import CHECKBOOK_HOST, CheckbookNyc
+from opencivicquery.sources.checkbook_nyc import DEFAULT_LIMIT as CHECKBOOK_DEFAULT_LIMIT
+from opencivicquery.sources.checkbook_nyc import MAX_FISCAL_YEAR as CHECKBOOK_MAX_YEAR
+from opencivicquery.sources.checkbook_nyc import MAX_LIMIT as CHECKBOOK_MAX_LIMIT
+from opencivicquery.sources.checkbook_nyc import MAX_OFFSET as CHECKBOOK_MAX_OFFSET
+from opencivicquery.sources.checkbook_nyc import MAX_VENDOR_NAME_LENGTH as CHECKBOOK_MAX_NAME
+from opencivicquery.sources.checkbook_nyc import MIN_FISCAL_YEAR as CHECKBOOK_MIN_YEAR
+from opencivicquery.sources.checkbook_nyc import MIN_VENDOR_NAME_LENGTH as CHECKBOOK_MIN_NAME
 from opencivicquery.sources.govinfo import DEFAULT_LIMIT as OPINIONS_DEFAULT_LIMIT
 from opencivicquery.sources.govinfo import GOVINFO_HOST, GovInfo
 from opencivicquery.sources.govinfo import MAX_LIMIT as OPINIONS_MAX_LIMIT
@@ -110,6 +118,9 @@ SERVER_INTRODUCTION = (
     "Supervisors and city commissions on SFGovTV with their live captions, so what was said "
     "can be found by phrase; Budget and Legislative Analyst reports; election results with "
     "turnout and votes per contest; and SFUSD Board of Education meetings and agendas.\n"
+    "- New York City contracts: registered and pending contracts of city agencies on the "
+    "Comptroller's Checkbook NYC, with each contract's vendor, original and current amounts, "
+    "version, dates, and award method.\n"
     "- California bills: authors, actions, and how legislators voted.\n"
     "- Federal records: court opinions, contracts and grants, SEC filings, nonprofits' IRS tax "
     "filings, Census estimates for an area, and which county, tract, or district an address "
@@ -138,7 +149,8 @@ SERVER_GUIDE = (
     "meetings, agenda items, member votes, and legislation in places that publish through "
     "Legistar, call find_meetings, get_meeting_items, get_item_votes, and "
     "search_legislation. For a company's SEC filings, call find_sec_filings. For federal "
-    "contracts, grants, and other awards, call search_federal_awards. For the text of "
+    "contracts, grants, and other awards, call search_federal_awards. For New York City "
+    "agency contracts and their amounts, call search_nyc_contracts. For the text of "
     "federal court opinions, call search_court_opinions. For a tax-exempt organization's "
     "IRS Form 990 filings, call search_nonprofits and then get_nonprofit_filings. For news, "
     "meeting pages, and documents on San Francisco's city website, SF.gov, call "
@@ -195,6 +207,7 @@ class AppState:
     legistar: Legistar | None = None
     sec: SecEdgar | None = None
     usaspending: USAspending | None = None
+    checkbook: CheckbookNyc | None = None
     govinfo: GovInfo | None = None
     census: CensusData | None = None
     nonprofits: NonprofitExplorer | None = None
@@ -548,6 +561,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             stack.push_async_callback(state.sec.close)
             state.usaspending = USAspending()
             stack.push_async_callback(state.usaspending.close)
+            state.checkbook = CheckbookNyc()
+            stack.push_async_callback(state.checkbook.close)
             state.govinfo = GovInfo(api_key=_secret(settings.govinfo_api_key))
             stack.push_async_callback(state.govinfo.close)
             state.census = CensusData(api_key=_secret(settings.census_api_key))
@@ -1148,6 +1163,128 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             arguments=arguments,
             host=USASPENDING_HOST,
             prepare=lambda state_: usaspending(state_).search_awards(**arguments),
+        )
+
+    def checkbook(state: AppState) -> CheckbookNyc:
+        if state.checkbook is None:
+            raise RuntimeError("The Checkbook NYC source was not built")
+        return state.checkbook
+
+    @tool(
+        name="search_nyc_contracts",
+        description=(
+            "Find New York City agency contracts on Checkbook NYC, the City Comptroller's "
+            "site: by contract ID, agency code, vendor code, or city fiscal year of "
+            "registration, optionally narrowed by whole words in the vendor name. Rows give "
+            "the vendor, agency, purpose, original and current amounts, version, start, end, "
+            "and registration dates, award method, and procurement ID (PIN). Registered "
+            "expense contracts have one row per prime vendor and one per subcontractor, so "
+            "count contracts by distinct ID. Without fiscal_year each contract shows its "
+            "latest version; the source does not list amendments one by one. Use "
+            "next_query_args with the same filters for the next page. Same response shape and "
+            "rules as query_dataset; the source answers only POST requests, so the response "
+            "carries the exact request body instead of a rerunnable link."
+        ),
+    )
+    async def search_nyc_contracts(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        status: Annotated[
+            Literal["registered", "pending"],
+            Field(
+                description=(
+                    "registered for contracts the Comptroller registered; pending for "
+                    "contracts and amendments submitted and not yet registered."
+                )
+            ),
+        ] = "registered",
+        category: Annotated[
+            Literal["expense", "revenue", "all"],
+            Field(description="expense for contracts the city pays, revenue for ones it earns."),
+        ] = "expense",
+        contract_id: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "A full contract ID, such as CT185020221402086. Only exact matches are kept."
+                ),
+                min_length=3,
+                max_length=32,
+            ),
+        ] = None,
+        agency_code: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "The agency's three-digit Checkbook code, such as 850 for the Department of "
+                    "Design and Construction: the three digits after the document code at the "
+                    "start of a contract ID."
+                ),
+                min_length=3,
+                max_length=3,
+            ),
+        ] = None,
+        vendor_code: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "The vendor's Checkbook code, such as 0000631395. It matches the vendor as "
+                    "a prime vendor or a subcontractor."
+                ),
+                min_length=1,
+                max_length=20,
+            ),
+        ] = None,
+        fiscal_year: Annotated[
+            int | None,
+            Field(
+                description=(
+                    "City fiscal year (July 1 to June 30) in which the contracts were "
+                    "registered. Registered status only. Leave it out for current amounts."
+                ),
+                ge=CHECKBOOK_MIN_YEAR,
+                le=CHECKBOOK_MAX_YEAR,
+            ),
+        ] = None,
+        vendor_name: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Whole words in the vendor name, checked by OpenCivicQuery on the rows the "
+                    "other filters return; Checkbook has no vendor name filter. Each call checks "
+                    "up to 2,000 of those rows. Needs another filter."
+                ),
+                min_length=CHECKBOOK_MIN_NAME,
+                max_length=CHECKBOOK_MAX_NAME,
+            ),
+        ] = None,
+        limit: Annotated[
+            int,
+            Field(ge=1, le=CHECKBOOK_MAX_LIMIT, description="Most rows to return."),
+        ] = CHECKBOOK_DEFAULT_LIMIT,
+        offset: Annotated[
+            int,
+            Field(ge=0, le=CHECKBOOK_MAX_OFFSET, description="Rows to skip, for the next page."),
+        ] = 0,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {
+            "status": status,
+            "category": category,
+            "contract_id": contract_id,
+            "agency_code": agency_code,
+            "vendor_code": vendor_code,
+            "fiscal_year": fiscal_year,
+            "vendor_name": vendor_name,
+            "limit": limit,
+            "offset": offset,
+        }
+        return await run_lookup(
+            ctx,
+            action="search_nyc_contracts",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=CHECKBOOK_HOST,
+            prepare=lambda state_: checkbook(state_).search_contracts(**arguments),
         )
 
     def govinfo(state: AppState) -> GovInfo:

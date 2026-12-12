@@ -17,6 +17,7 @@ from opencivicquery.sources.base import (
     SourceAnswerNotJson,
     SourceError,
     SourceQueryError,
+    SourceResponseTooLarge,
     SourceUnreachable,
 )
 
@@ -59,20 +60,22 @@ class FixedHostClient:
         params: dict[str, str] | None = None,
         json_body: Any = None,
         form_body: dict[str, str] | None = None,
+        content: bytes | None = None,
         headers: dict[str, str] | None = None,
         skip_body_statuses: frozenset[int] = frozenset(),
     ) -> tuple[int, bytes]:
         """Return the status code and body. Network failures raise SourceError."""
-        status, _, content = await self.send_with_headers(
+        status, _, body = await self.send_with_headers(
             method,
             url,
             params=params,
             json_body=json_body,
             form_body=form_body,
+            content=content,
             headers=headers,
             skip_body_statuses=skip_body_statuses,
         )
-        return status, content
+        return status, body
 
     async def send_with_headers(
         self,
@@ -82,6 +85,7 @@ class FixedHostClient:
         params: dict[str, str] | None = None,
         json_body: Any = None,
         form_body: dict[str, str] | None = None,
+        content: bytes | None = None,
         headers: dict[str, str] | None = None,
         trace: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
         skip_body_statuses: frozenset[int] = frozenset(),
@@ -89,10 +93,10 @@ class FixedHostClient:
         """Return the status code, response headers, and body.
 
         headers override the defaults for this request only. form_body is sent as an HTML
-        form post. A request carries only the cookies its caller names: the client keeps
-        whatever cookies sources set, and one caller's answer must never shape another
-        caller's request. trace, when given, receives the name of each network event of
-        this request, such as http11.send_request_body.started.
+        form post, and content as a raw body. A request carries only the cookies its caller
+        names: the client keeps whatever cookies sources set, and one caller's answer must
+        never shape another caller's request. trace, when given, receives the name of each
+        network event of this request, such as http11.send_request_body.started.
         For a status in skip_body_statuses, the content is empty.
         """
         request = self._client.build_request(
@@ -101,6 +105,7 @@ class FixedHostClient:
             params=params,
             json=json_body,
             data=form_body,
+            content=content,
             headers={**self._headers, **(headers or {})},
             extensions={"trace": trace} if trace is not None else None,
         )
@@ -111,14 +116,14 @@ class FixedHostClient:
             try:
                 if response.status_code in skip_body_statuses:
                     return response.status_code, response.headers, b""
-                content = bytearray()
+                received = bytearray()
                 async for chunk in response.aiter_bytes():
-                    content.extend(chunk)
-                    if len(content) > self._max_response_bytes:
-                        raise SourceError(
+                    received.extend(chunk)
+                    if len(received) > self._max_response_bytes:
+                        raise SourceResponseTooLarge(
                             f"The {self.source_name} response exceeded the size limit"
                         )
-                return response.status_code, response.headers, bytes(content)
+                return response.status_code, response.headers, bytes(received)
             finally:
                 await response.aclose()
         except httpx.TimeoutException as exc:

@@ -20,6 +20,10 @@ class SourceUnreachable(SourceError):
     """The request never got an answer: the connection failed before any response."""
 
 
+class SourceResponseTooLarge(SourceError):
+    """A source's answer passed the response size cap and was not read further."""
+
+
 class SourceAnswerNotJson(SourceError):
     """A source that answers in JSON sent something else with HTTP 200."""
 

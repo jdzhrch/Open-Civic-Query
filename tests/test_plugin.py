@@ -138,6 +138,7 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "search_legislation",
         "find_sec_filings",
         "search_federal_awards",
+        "search_nyc_contracts",
         "search_court_opinions",
         "search_nonprofits",
         "get_nonprofit_filings",
