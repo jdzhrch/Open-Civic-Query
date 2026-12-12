@@ -57,6 +57,7 @@ _AGENDA_FIELDS = (
     "action_type",
     "has_attachment",
     "item_id",
+    "item_url",
 )
 
 
@@ -185,6 +186,7 @@ class _Agenda(HTMLParser):
                 "has_attachment": " ".join(self.fields.get("sr-only", "").split())
                 == "This Agenda Item Contains an Attachment.",
                 "item_id": item_id,
+                "item_url": _meeting_url(item_id),
             }
         )
         self.category_has_items = True
@@ -199,6 +201,7 @@ class _Agenda(HTMLParser):
                     "action_type": None,
                     "has_attachment": None,
                     "item_id": None,
+                    "item_url": None,
                 }
             )
 
@@ -347,11 +350,14 @@ class BoardDocs:
                 row_grain="One agenda item, or one category with no listed items.",
                 warnings=[
                     f"The agenda lists {sum(row['item_id'] is not None for row in rows)} items.",
-                    "This lookup reads only the agenda list. "
-                    "It does not read item details or attachments.",
+                    "This lookup reads only the agenda list. It does not read item details or "
+                    "attachments. Each item_url opens that item’s page in a browser, which "
+                    "shows its description and its attached files.",
                 ],
                 rules=[
                     "Link to the meeting and keep agenda categories and items in source order. "
+                    "For an item with has_attachment true, give its item_url so the reader can "
+                    "open the attached files. "
                     "An action type describes the agenda listing, not an outcome or vote."
                 ],
             )

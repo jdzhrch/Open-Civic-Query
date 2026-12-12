@@ -268,7 +268,8 @@ Named write-ins break down the aggregate write-in count when the XML lists them.
 The 30,000-character row limit cuts whole contests and reports their names. The file
 names a local measure by letter, such as MEASURE K, and a state measure by number; a
 `contest` search for Proposition K or Prop K also finds MEASURE K, and a search that
-matches nothing lists the contests in the file. A
+matches nothing lists the contests in the file. `find_sf_election_results` lists
+report files only and says to call `get_sf_election_summary` for the counts. A
 preliminary release gives an unofficial count. Ranked-choice summary votes are first
 choices. Use the same release’s ranked-choice rounds to establish the winner.
 
@@ -282,8 +283,10 @@ A lookup leaves the queue after 20 seconds if it cannot start.
 `BD-GetMeetingsList?open` and `BD-GetAgenda?open` under
 `https://go.boarddocs.com/ca/sfusd/Board.nsf/`. The meeting search returns the
 newest 20 matches by default, up to 100. The agenda gives category and item names,
-action types, and attachment flags. The tools return meeting links for the reader
-to open. They read the agenda list only. Item details and attachments stay on BoardDocs.
+action types, and attachment flags. The tools return a link to each meeting and to
+each agenda item for the reader to open; an item’s page shows its description and
+its attached files. They read the agenda list only. Item details and attachments stay
+on BoardDocs.
 
 The server caps each response at 8 MB, runs one lookup at a time per process, leaves
 at least one second between requests, and pauses for 60 seconds after HTTP 429.

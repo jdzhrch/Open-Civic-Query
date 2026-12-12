@@ -1841,7 +1841,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         description=(
             "What did the San Francisco school board take up at a meeting? Read one SFUSD Board of "
             "Education meeting’s agenda categories, item titles, action types, and attachment "
-            "flags. Use the ID from find_sfusd_board_meetings. Same response shape and rules as "
+            "flags, with a link to each item’s page, where its description and attached files "
+            "are. Use the ID from find_sfusd_board_meetings. Same response shape and rules as "
             "query_dataset."
         ),
     )

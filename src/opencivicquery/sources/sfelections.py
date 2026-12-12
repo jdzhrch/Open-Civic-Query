@@ -649,6 +649,10 @@ class SfElections:
                     "This list covers files in the selected release folder. "
                     "Check the results page for ballot images and additional documentation PDFs."
                 )
+                warnings.append(
+                    "This result lists files and gives no vote counts. For turnout and the votes "
+                    "in each contest, call get_sf_election_summary with this election date."
+                )
                 grain = "One report file link in the selected election release."
                 rules = ["Link to the report file and state its release date and final status."]
                 fields = _FILE_FIELDS

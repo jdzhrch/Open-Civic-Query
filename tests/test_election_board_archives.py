@@ -450,6 +450,7 @@ async def test_election_result_selection_and_unofficial_status():
     assert "20241105_3 (Preliminary Report 3)" in " ".join(final.warnings)
     assert "Final Update:" in " ".join(final.warnings)
     assert "ballot images and additional documentation PDFs" in " ".join(final.warnings)
+    assert "call get_sf_election_summary" in " ".join(final.warnings)
     assert final.result.completeness == Completeness.COMPLETE
     assert preliminary.result.rows[0]["release_name"] == "Preliminary Report 4"
     assert "unofficial and continuing" in " ".join(preliminary.warnings)
@@ -579,6 +580,10 @@ def test_boarddocs_parses_items_and_skips_blank_meetings():
     assert agenda[1]["has_attachment"] is True
     assert agenda[1]["action_type"] == "Information"
     assert agenda[1]["item_id"] == "DZJPWN669DF2"
+    assert (
+        agenda[1]["item_url"]
+        == "https://go.boarddocs.com/ca/sfusd/Board.nsf/goto?open&id=DZJPWN669DF2"
+    )
     assert agenda[2]["category_title"] == "Closed Session"
     assert agenda[2]["action_type"] == "Action"
 
