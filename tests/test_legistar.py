@@ -352,7 +352,7 @@ async def test_legislation_search_escapes_text_and_links_each_matter() -> None:
 async def test_source_failures_become_clear_tool_errors(
     response: httpx.Response, code: str, argument: str | None
 ) -> None:
-    legistar, _ = legistar_answering(always(response))
+    legistar, requests = legistar_answering(always(response))
 
     with pytest.raises(SourceQueryError) as caught:
         await legistar.find_meetings(
@@ -362,6 +362,7 @@ async def test_source_failures_become_clear_tool_errors(
     assert caught.value.code == code
     assert caught.value.argument == argument
     assert "builds" not in caught.value.public_message
+    assert {request.url.host for request in requests} == {LEGISTAR_HOST}
 
 
 @pytest.mark.asyncio
@@ -812,7 +813,14 @@ def page_requests(requests: list[httpx.Request]) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_misconfigured_events_api_falls_back_to_the_calendar_page() -> None:
+@pytest.mark.parametrize(
+    "api",
+    [None, httpx.Response(403, text="<html><title>Access Denied</title></html>")],
+    ids=["settings-error", "forbidden"],
+)
+async def test_an_events_api_that_cannot_answer_falls_back_to_the_calendar_page(
+    api: httpx.Response | None,
+) -> None:
     page = calendar_html(
         "2026",
         [
@@ -821,7 +829,7 @@ async def test_a_misconfigured_events_api_falls_back_to_the_calendar_page() -> N
             calendar_row("Rules Committee", "10/1/2026", 1),
         ],
     )
-    legistar, requests = calendar_site({("2026", "DESC"): page})
+    legistar, requests = calendar_site({("2026", "DESC"): page}, api=api)
 
     found = await legistar.find_meetings(
         client="sfgov", start_date="2026-11-01", end_date="2026-11-30"
@@ -845,7 +853,8 @@ async def test_a_misconfigured_events_api_falls_back_to_the_calendar_page() -> N
     assert found.result.domain == "sfgov.legistar.com"
     assert found.result.query_url == "https://sfgov.legistar.com/Calendar.aspx"
     assert found.escalations == ["LEGISTAR_WEB_CALENDAR"]
-    assert found.warnings[0] == legistar_module.calendar_warning("sfgov")
+    reason = legistar_module.SETTING_REASON if api is None else "refused this request (HTTP 403)"
+    assert found.warnings[0] == legistar_module.calendar_warning("sfgov", reason)
     assert {r.url.host for r in requests} == {LEGISTAR_HOST, "sfgov.legistar.com"}
     # The cookies the site set on the first answer never replace the ones asked for.
     assert page_requests(requests) == [

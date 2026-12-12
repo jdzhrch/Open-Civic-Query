@@ -175,6 +175,12 @@ class Site:
         setting = httpx.Response(400, text=SETTING_ERROR, headers={"Content-Type": "text/plain"})
         if self.api == "setting":
             return setting
+        if self.api == "forbidden":
+            return httpx.Response(
+                403,
+                text="<html><title>Access Denied</title></html>",
+                headers={"Content-Type": "text/html"},
+            )
         if request.url.path.endswith("/matters"):
             if request.url.params.get("$select") == "MatterIntroDate":
                 newest = TODAY if self.api == "current" else STALE
@@ -664,8 +670,9 @@ async def test_a_stale_api_copy_is_answered_from_the_search_and_matter_pages() -
 
 
 @pytest.mark.asyncio
-async def test_a_file_number_finds_the_matter_with_its_action_history() -> None:
-    site = Site()
+@pytest.mark.parametrize("api", ["stale", "forbidden"])
+async def test_a_file_number_finds_the_matter_with_its_action_history(api: str) -> None:
+    site = Site(api=api)
 
     found = await site.legistar().search_legislation(client="sfgov", text="260875").run()
 
@@ -734,6 +741,30 @@ async def test_a_setting_error_on_the_matters_api_is_answered_from_the_pages() -
 
     assert found.result.returned_row_count == 4
     assert found.warnings[0] == web_warning("sfgov", SETTING_REASON)
+
+
+@pytest.mark.asyncio
+async def test_san_francisco_keyword_search_reads_the_public_page_after_api_403() -> None:
+    site = Site(api="forbidden")
+
+    found = await site.legistar().search_legislation(**HOUSING_SEARCH).run()
+
+    assert found.result.returned_row_count == 4
+    assert found.result.domain == SITE
+    assert "HTTP 403" in found.warnings[0]
+
+
+@pytest.mark.asyncio
+async def test_san_francisco_reports_when_the_api_and_public_page_both_refuse_access() -> None:
+    site = Site(api="forbidden")
+    site.answers[pages.SEARCH_PATH] = httpx.Response(403, text="Access Denied")
+
+    with pytest.raises(SourceQueryError) as caught:
+        await site.legistar().search_legislation(**HOUSING_SEARCH).run()
+
+    assert site.paths() == ["GET /Legislation.aspx"]
+    assert caught.value.code == "SOURCE_UNAVAILABLE"
+    assert "page refused access (HTTP 403)" in caught.value.public_message
 
 
 @pytest.mark.asyncio
@@ -1240,8 +1271,11 @@ async def test_one_page_reading_call_runs_at_a_time() -> None:
 
 
 @pytest.mark.asyncio
-async def test_meeting_items_come_from_the_meeting_page_when_the_api_cannot_answer() -> None:
-    site = Site()
+@pytest.mark.parametrize("api", ["stale", "forbidden"])
+async def test_meeting_items_come_from_the_meeting_page_when_the_api_cannot_answer(
+    api: str,
+) -> None:
+    site = Site(api=api)
 
     found = (
         await site.legistar()
@@ -1268,7 +1302,11 @@ async def test_meeting_items_come_from_the_meeting_page_when_the_api_cannot_answ
     assert result.query == (
         f"MeetingDetail.aspx?ID={MEETING_ID}&GUID={MEETING_GUID}, view: Legislation only"
     )
-    assert found.warnings[:2] == [web_warning("sfgov", SETTING_REASON), WEB_ITEMS_WARNING]
+    assert found.warnings[1] == WEB_ITEMS_WARNING
+    if api == "stale":
+        assert found.warnings[0] == web_warning("sfgov", SETTING_REASON)
+    else:
+        assert "HTTP 403" in found.warnings[0]
     assert found.escalations == ["LEGISTAR_WEB_PAGES"]
     # A row is a recorded action, so the 7 rows are never called 7 files.
     assert found.row_grain == WEB_ITEM_GRAIN and "two rows" in found.row_grain
@@ -1302,8 +1340,9 @@ async def test_a_meeting_page_in_another_view_makes_no_claim_about_what_it_leave
 
 
 @pytest.mark.asyncio
-async def test_a_meeting_page_needs_the_meetings_guid() -> None:
-    site = Site()
+@pytest.mark.parametrize("api", ["stale", "forbidden"])
+async def test_a_meeting_page_needs_the_meetings_guid(api: str) -> None:
+    site = Site(api=api)
     legistar = site.legistar()
 
     with pytest.raises(SourceQueryError) as missing:
@@ -1471,8 +1510,9 @@ async def test_the_turn_is_free_again_after_a_timeout_and_after_a_cancelled_call
 
 
 @pytest.mark.asyncio
-async def test_votes_come_from_the_action_page_found_through_the_meeting_page() -> None:
-    site = Site()
+@pytest.mark.parametrize("api", ["stale", "forbidden"])
+async def test_votes_come_from_the_action_page_found_through_the_meeting_page(api: str) -> None:
+    site = Site(api=api)
 
     found = (
         await site.legistar()
@@ -1499,7 +1539,10 @@ async def test_votes_come_from_the_action_page_found_through_the_meeting_page() 
         "FINALLY PASSED, result Pass, mover None, seconder None; Rules Committee, meeting "
         "1439610 on 2026-09-14, minutes status Final"
     )
-    assert found.warnings[0] == web_warning("sfgov", SETTING_REASON)
+    if api == "stale":
+        assert found.warnings[0] == web_warning("sfgov", SETTING_REASON)
+    else:
+        assert "HTTP 403" in found.warnings[0]
     assert NO_VOTES_RULE not in found.rules
     assert found.escalations == ["LEGISTAR_WEB_PAGES"]
 

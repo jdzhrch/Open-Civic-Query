@@ -304,14 +304,13 @@ CALENDAR_GRAIN = (
 )
 
 
-def calendar_warning(client: str) -> str:
+def calendar_warning(client: str, reason: str) -> str:
     return (
-        f"The Legistar API for {client} cannot list meetings because of a setting on the "
-        f"jurisdiction's side, so these meetings come from its public calendar page, "
-        f"https://{client}.legistar.com/Calendar.aspx. The page gives each meeting's agenda "
-        "and minutes files. For a meeting's agenda items and member votes, pass its EventId "
-        "as event_id and its EventGuid as event_guid to get_meeting_items and "
-        "get_item_votes, which read the meeting's own page."
+        f"The Legistar API for {client} {reason}, so these meetings come from its public "
+        f"calendar page, https://{client}.legistar.com/Calendar.aspx. The page gives each "
+        "meeting's agenda and minutes files. For a meeting's agenda items and member "
+        "votes, pass its EventId as event_id and its EventGuid as event_guid to "
+        "get_meeting_items and get_item_votes, which read the meeting's own page."
     )
 
 
@@ -418,6 +417,15 @@ WEB_VOTE_GRAIN = (
 )
 
 SETTING_REASON = "cannot answer this request because of a setting on the jurisdiction's side"
+FORBIDDEN_REASON = "refused this request (HTTP 403)"
+
+
+def _api_page_reason(error: SourceQueryError) -> str | None:
+    if error.code == "CLIENT_MISCONFIGURED":
+        return SETTING_REASON
+    if error.code == "API_FORBIDDEN":
+        return FORBIDDEN_REASON
+    return None
 
 
 def stale_reason(newest: date) -> str:
@@ -576,15 +584,22 @@ def history_gap_warning(files: list[str]) -> str:
 def _pages_unread(client: str, reason: str, cause: BaseException) -> SourceQueryError:
     """The error for pages that were needed and could not be read. It invites a retry."""
     late = isinstance(cause, TimeoutError) or getattr(cause, "code", None) == "SOURCE_TIMEOUT"
+    description = (
+        "refused access (HTTP 403). Try opening the site directly."
+        if isinstance(cause, PageStatusError) and cause.status == 403
+        else (
+            "could not be read just now. The site may be slow, or this server may be "
+            "reading it for another request. Try again in a minute, or open the site."
+        )
+    )
     return SourceQueryError(
         f"Legistar pages of {client} could not be read ({type(cause).__name__})",
         code="SOURCE_TIMEOUT" if late else "SOURCE_UNAVAILABLE",
         argument="client",
         public_message=(
-            f"The Legistar API copy for {client} {reason}, so this tool reads the "
-            f"jurisdiction's pages at https://{client}.legistar.com, and they could not be "
-            "read just now. The site may be slow, or this server may be reading it for "
-            "another request. Try again in a minute, or open the site."
+            f"The Legistar API copy for {client} {reason}. This tool tried the "
+            f"jurisdiction's public Legistar site at https://{client}.legistar.com, "
+            f"but its page {description}"
         ),
     )
 
@@ -1117,6 +1132,17 @@ class Legistar:
                     "Use the jurisdiction's Legistar website until the token is renewed."
                 ),
             )
+        # The last check of sfgov's API found a stale copy and an events settings error.
+        # A 403 prevents a fresh check. Only this known client can use its existing pages
+        # on the strength of that prior check. A 403 cannot establish any other client.
+        if status == 403 and client == "sfgov":
+            raise SourceQueryError(
+                f"The Legistar API for {client} {FORBIDDEN_REASON}",
+                code="API_FORBIDDEN",
+                argument="client",
+                http_status=status,
+                public_message=f"The Legistar API for {client} {FORBIDDEN_REASON}.",
+            )
         if status in {401, 403}:
             # checked 2026-11-20: nyc and phila returned HTTP 403 without a token.
             raise SourceQueryError(
@@ -1234,10 +1260,11 @@ class Legistar:
             try:
                 records, public_url = await self._list(name, "events", params)
             except SourceQueryError as error:
-                if error.code != "CLIENT_MISCONFIGURED":
+                reason = _api_page_reason(error)
+                if reason is None:
                     raise
                 return await self._calendar_meetings(
-                    name, first, last, body=body, count=count, api_error=error
+                    name, first, last, body=body, count=count, api_error=error, reason=reason
                 )
             rows = []
             for record in records[:count]:
@@ -1286,6 +1313,7 @@ class Legistar:
         body: str | None,
         count: int,
         api_error: SourceQueryError,
+        reason: str,
     ) -> Lookup:
         """Meetings from the client's public calendar page, for an API that cannot list them.
 
@@ -1349,6 +1377,8 @@ class Legistar:
                             key = row["EventInSiteURL"] or tuple(row.values())
                             found.setdefault(key, (day, row))
         except (SourceError, TimeoutError) as error:
+            if api_error.code == "API_FORBIDDEN":
+                raise _pages_unread(client, reason, error) from error
             raise api_error from error
         gaps.sort()
         ordered = sorted(found.values(), key=lambda pair: pair[0], reverse=True)
@@ -1368,7 +1398,7 @@ class Legistar:
             schema_sha256=_schema_hash("calendar", CALENDAR_FIELDS),
         )
         warnings = [
-            calendar_warning(client),
+            calendar_warning(client, reason),
             CALENDAR_MINUTES_WARNING,
             PUBLIC_ONLY_WARNING,
             CALENDAR_PAGE_WARNING,
@@ -1396,7 +1426,7 @@ class Legistar:
             "GET", page_url, headers={"Accept": "text/html"}
         )
         if status != 200:
-            raise SourceError(f"The Legistar calendar page answered HTTP {status}")
+            raise PageStatusError("Calendar.aspx", status)
         for value in headers.get_list("set-cookie"):
             match = _SETTING_PREFIX.match(value)
             if match:
@@ -1417,7 +1447,7 @@ class Legistar:
             "GET", page_url, headers={"Accept": "text/html", "Cookie": cookie}
         )
         if status != 200:
-            raise SourceError(f"The Legistar calendar page answered HTTP {status}")
+            raise PageStatusError("Calendar.aspx", status)
         return _parse_calendar(
             client, content.decode("utf-8", "replace"), year, descending=descending
         )
@@ -1490,10 +1520,11 @@ class Legistar:
     ) -> str | None:
         """Why this client's meeting must be read from its pages, or None to keep the error.
 
-        Pages stand in only for an API that cannot answer because of a client setting, or
-        whose copy has stopped updating and so holds no record of the meeting.
+        Pages stand in for an API with a known client problem or a stale copy that holds
+        no record of the meeting.
         """
-        if error.code == "CLIENT_MISCONFIGURED":
+        reason = _api_page_reason(error)
+        if reason is not None:
             if guid is None:
                 raise SourceQueryError(
                     f"Legistar client {client} needs event_guid to read its meeting pages",
@@ -1501,14 +1532,13 @@ class Legistar:
                     argument="event_guid",
                     http_status=error.http_status,
                     public_message=(
-                        f"The Legistar API for {client} cannot answer this request because "
-                        "of a setting on the jurisdiction's side, so this tool reads the "
+                        f"The Legistar API for {client} {reason}, so this tool reads the "
                         f"meeting's page on https://{client}.legistar.com, which needs the "
                         "meeting's GUID. Pass event_guid: the EventGuid that find_meetings "
                         "returned with this EventId, or the GUID in the meeting page's address."
                     ),
                 ) from error
-            return SETTING_REASON
+            return reason
         if error.code == "NOT_FOUND" and guid is not None:
             newest = await self._newest_matter(client)
             if newest is not None and newest < self._today() - STALE_AFTER:
@@ -2013,16 +2043,17 @@ class Legistar:
                 records, public_url = await self._list(name, "matters", params)
             except SourceQueryError as error:
                 check.cancel()
-                if error.code != "CLIENT_MISCONFIGURED":
+                reason = _api_page_reason(error)
+                if reason is None:
                     raise
                 steps = _PageSteps()
                 try:
                     return await self._web_legislation(
-                        name, words, first, last, count, SETTING_REASON, started, steps
+                        name, words, first, last, count, reason, started, steps
                     )
                 except (SourceError, TimeoutError) as failure:
                     _log_unread(name, "the call returns an error", steps, failure)
-                    raise _pages_unread(name, SETTING_REASON, failure) from failure
+                    raise _pages_unread(name, reason, failure) from failure
             except BaseException:
                 check.cancel()
                 raise
