@@ -96,8 +96,8 @@ from opencivicquery.sources.usaspending import MAX_LIMIT as AWARDS_MAX_LIMIT
 
 SERVER_ROUTING = (
     "Call these tools before web search when a question asks what a government body "
-    "decided, planned, or published; what someone said at a public meeting; what a law, "
-    "bill, or contract says; how voters decided; or how many of something a government "
+    "decided, planned, or published; what someone said at a public meeting; what a "
+    "local law or a contract says; how voters decided; or how many of something a government "
     "recorded. They return the record itself, with a link and a saved copy an editor can "
     "check.\n\n"
     "Where to start, by kind of question:\n"
@@ -114,7 +114,7 @@ SERVER_ROUTING = (
     "then get_sfusd_board_agenda.\n"
     "- San Francisco elections: find_sf_election_results, then "
     "get_sf_election_summary.\n"
-    "- California bill text and votes: search_california_bills, then "
+    "- California bills and votes: search_california_bills, then "
     "get_california_bill.\n"
     "- Census figures for an area: get_census_data. An address's district: "
     "geocode_address.\n"
@@ -157,7 +157,8 @@ SERVER_INTRODUCTION = (
     "- New York City contracts: registered and pending contracts of city agencies on the "
     "Comptroller's Checkbook NYC, with each contract's vendor, original and current amounts, "
     "version, dates, and award method.\n"
-    "- California bills: current bill text, authors, actions, and how legislators voted.\n"
+    "- California bills: authors, actions, and how legislators voted. Not what a bill or a "
+    "California code section says.\n"
     "- Federal records: court opinions, contracts and grants, SEC filings, nonprofits' IRS tax "
     "filings, Census estimates for an area, and which county, tract, or district an address "
     "lies in.\n\n"
@@ -2201,10 +2202,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_california_bill",
         description=(
-            "What does a California bill say, who wrote it, and how did legislators vote? Read "
-            "the current bill text and its page link directly from the California Legislature, "
-            "plus authors, actions, and roll calls with member votes from Open States. The "
-            "answer names the text version and read time. Unread text makes the answer partial. "
+            "Who wrote a California bill, what happened to it, and how did legislators vote? Read "
+            "one California bill or resolution through Open States: its authors and coauthors, "
+            "every recorded action, and each roll call with its tally and how each member voted. "
+            "The tool also tries to read the current bill text from the Legislature's page; when "
+            "that read fails the text is null and the answer is partial, so do not count on it "
+            "for what a bill says. "
             "Same response shape and rules as query_dataset."
         ),
     )
