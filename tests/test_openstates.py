@@ -13,6 +13,7 @@ import pytest
 from opencivicquery.models import Completeness
 from opencivicquery.sources import openstates
 from opencivicquery.sources.base import SourceError, SourceQueryError
+from opencivicquery.sources.leginfo import CaliforniaBillText
 from opencivicquery.sources.openstates import (
     BILL_FIELDS,
     JURISDICTION_ID,
@@ -36,6 +37,7 @@ JURISDICTION = fixture("jurisdiction_ca")
 SEARCH = fixture("search_housing")
 SPONSOR_SEARCH = fixture("search_sponsor_wiener")
 BILL = fixture("bill_sb79")
+TEXT_PAGE = (FIXTURES / "bill_text_sb79.html").read_text(encoding="utf-8")
 
 
 def site(
@@ -61,6 +63,15 @@ def site(
 
 def source(route: Route, *, api_key: str | None = KEY, **kwargs: Any) -> OpenStates:
     client = httpx.AsyncClient(transport=httpx.MockTransport(route))
+
+    async def sleep(_: float) -> None:
+        pass
+
+    if "bill_text" not in kwargs:
+        text_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, text=TEXT_PAGE))
+        )
+        kwargs["bill_text"] = CaliforniaBillText(client=text_client, sleep=sleep)
     return OpenStates(api_key=api_key, client=client, today=lambda: date(2026, 11, 27), **kwargs)
 
 
@@ -145,6 +156,14 @@ async def test_a_bill_reads_with_its_sponsors_actions_and_member_votes() -> None
     (row,) = found.result.rows
     assert list(row) == list(BILL_FIELDS)
     assert row["identifier"] == "SB 79" and row["session"] == "20252026"
+    assert row["bill_text_url"] == (
+        "https://leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id=202520260SB79"
+    )
+    assert "SECTION 1." in row["bill_text"]
+    assert "final synthetic provision" in row["bill_text"]
+    assert "synthetic digest" not in row["bill_text"]
+    assert "AMENDED IN ASSEMBLY" in row["bill_text_version"]
+    assert datetime.fromisoformat(row["bill_text_retrieved_at"]).tzinfo is not None
     assert row["leginfo_url"] == (
         "http://leginfo.legislature.ca.gov/faces/billNavClient.xhtml?bill_id=202520260SB79"
     )
@@ -178,6 +197,28 @@ async def test_a_tally_the_member_list_does_not_match_is_named() -> None:
     )
     # The recorded bill already had one member vote without a person record.
     assert any(w.startswith("2 member votes are not tied") for w in found.warnings)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 429, 500])
+async def test_unread_bill_text_keeps_the_process_and_marks_the_answer_partial(status: int) -> None:
+    route, _ = site()
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(status))
+    ) as client:
+        found = (
+            await source(route, bill_text=CaliforniaBillText(client=client))
+            .get_bill(bill="SB 79")
+            .run()
+        )
+
+    row = found.result.rows[0]
+    assert row["bill_text"] is None and row["bill_text_version"] is None
+    assert row["actions"] and row["votes"]
+    assert row["bill_text_url"].startswith("https://leginfo.legislature.ca.gov/")
+    assert found.result.completeness is Completeness.TRUNCATED
+    assert found.warnings[0].startswith("PARTIAL: the Legislature's current bill text")
+    assert found.escalations == ["CALIFORNIA_BILL_TEXT_UNREAD"]
 
 
 @pytest.mark.asyncio
@@ -361,7 +402,7 @@ async def test_links_to_other_hosts_and_control_characters_are_dropped() -> None
     row = found.result.rows[0]
     assert row["leginfo_url"] is None and row["openstates_url"] is None
     assert row["title"] == "Housing evil[2J"
-    assert found.result.source_url == openstates.DOCS_URL
+    assert found.result.source_url == row["bill_text_url"]
 
 
 @pytest.mark.asyncio

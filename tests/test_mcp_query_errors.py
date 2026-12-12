@@ -20,6 +20,7 @@ from opencivicquery.limits import UsageLimiter
 from opencivicquery.models import QueryResponse
 from opencivicquery.snapshots import FileSnapshotStore, SnapshotError
 from opencivicquery.sources.census_geocoder import CensusGeocoder
+from opencivicquery.sources.leginfo import CaliforniaBillText
 from opencivicquery.sources.legistar import Legistar
 from opencivicquery.sources.muckrock import MuckRock
 from opencivicquery.sources.nextrequest import RecordsRequests
@@ -1807,10 +1808,16 @@ async def test_california_bill_tools_return_evidence_without_the_key_over_mcp(
         )
 
     states_client = httpx.AsyncClient(transport=httpx.MockTransport(recorded))
+    text_page = (OPENSTATES_FIXTURES / "bill_text_sb79.html").read_text()
+    text_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=text_page))
+    )
     monkeypatch.setattr(
         mcp_server,
         "OpenStates",
-        lambda **kwargs: OpenStates(client=states_client, **kwargs),
+        lambda **kwargs: OpenStates(
+            client=states_client, bill_text=CaliforniaBillText(client=text_client), **kwargs
+        ),
     )
     server, http_client, _, logger_name = build_test_server(
         monkeypatch,
@@ -1839,6 +1846,7 @@ async def test_california_bill_tools_return_evidence_without_the_key_over_mcp(
     finally:
         await http_client.aclose()
         await states_client.aclose()
+        await text_client.aclose()
 
     for result in (search, bill):
         assert result.is_error is False
@@ -1850,10 +1858,12 @@ async def test_california_bill_tools_return_evidence_without_the_key_over_mcp(
         assert payload["presentation_rules"]
     assert refused.is_error is True
     assert bill.structured_content["rows"][0]["identifier"] == "SB 79"
+    assert "final synthetic provision" in bill.structured_content["rows"][0]["bill_text"]
     assert search.structured_content["completeness"] == "truncated"
     snapshots = list((tmp_path / "snapshots").rglob("*.json"))
     assert snapshots
     assert all(OPENSTATES_KEY not in path.read_text() for path in snapshots)
+    assert any("final synthetic provision" in path.read_text() for path in snapshots)
     assert OPENSTATES_KEY not in caplog.text
     assert all(OPENSTATES_KEY not in str(request.url) for request in requests)
     events = audit_events(caplog, logger_name)

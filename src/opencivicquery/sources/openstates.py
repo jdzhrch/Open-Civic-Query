@@ -10,6 +10,9 @@ A free key allows 250 requests a day (counted in UTC) and 10 a minute for the wh
 so a lookup sends at most two: the jurisdiction's session list and update time, kept for six
 hours, and the bill search or the bill itself.
 
+Single-bill lookups also read the Legislature's current bill text on its fixed text
+page. The text client has its own connection and never receives the Open States key.
+
 API documentation: https://docs.openstates.org/api-v3/
 """
 
@@ -32,6 +35,7 @@ import httpx
 from opencivicquery.models import Completeness, SourceQueryResult
 from opencivicquery.sources.base import Lookup, PreparedLookup, SourceError, SourceQueryError
 from opencivicquery.sources.http import FixedHostClient, source_reason
+from opencivicquery.sources.leginfo import CaliforniaBillText, bill_text_url
 
 OPENSTATES_HOST = "v3.openstates.org"
 SOURCE_NAME = "Open States API"
@@ -87,6 +91,10 @@ BILL_FIELDS = (
     "identifier",
     "session",
     "title",
+    "bill_text",
+    "bill_text_url",
+    "bill_text_version",
+    "bill_text_retrieved_at",
     "chamber",
     "first_action_date",
     "latest_action_date",
@@ -107,7 +115,21 @@ SEARCH_GRAIN = (
 )
 BILL_GRAIN = (
     "One California bill or resolution in one legislative session, with its authors, every "
-    "recorded action, and each roll call with how each member voted."
+    "recorded action, each roll call with how each member voted, and the Legislature's "
+    "current text when its page can be read."
+)
+
+BILL_TEXT_WARNING = (
+    "When present, bill_text comes directly from the Legislature's current bill text page. Its "
+    "bill_text_version repeats the page's header and bill_text_retrieved_at states when "
+    "the text was read. The source update time describes Open States only. Double tildes "
+    "mark strikeouts and asterisks mark italics; keep those marks when you quote a change. "
+    "A bill's latest text does not by itself establish the law now in force."
+)
+BILL_TEXT_RULE = (
+    "Cite bill_text_url and name bill_text_version when you quote the bill. If bill_text "
+    "is null, say the text was not read and do not infer its contents from the title, "
+    "actions, or votes."
 )
 
 COMPILER_WARNING = (
@@ -536,6 +558,7 @@ class OpenStates:
         client: httpx.AsyncClient | None = None,
         clock: Callable[[], float] = time.monotonic,
         today: Callable[[], date] = lambda: datetime.now(UTC).date(),
+        bill_text: CaliforniaBillText | None = None,
     ) -> None:
         key = api_key.strip() if api_key else ""
         if key and not _API_KEY.fullmatch(key):
@@ -548,6 +571,7 @@ class OpenStates:
             raise ValueError("The Open States client must not follow redirects")
         self._api_key = key or None
         self._http = _KeyedClient(api_key=self._api_key, source_name=SOURCE_NAME, client=client)
+        self._bill_text = bill_text or CaliforniaBillText()
         self._clock = clock
         self._today = today
         self._jurisdiction: tuple[float, list[dict[str, Any]], str | None] | None = None
@@ -849,8 +873,36 @@ class OpenStates:
                 for member in vote["members"] or []
             )
             row["openstates_updated_at"] = _timestamp(record.get("updated_at"))
+            row["bill_text_url"] = bill_text_url(number, chosen["identifier"])
+            row["bill_text"] = None
+            row["bill_text_version"] = None
+            row["bill_text_retrieved_at"] = None
+            text_unread = False
+            text_failure = ""
+            try:
+                current = await self._bill_text.read(number, chosen["identifier"])
+            except (SourceError, TimeoutError) as exc:
+                text_unread = True
+                status = getattr(exc, "http_status", None)
+                if status is not None:
+                    text_failure = f" The text page answered HTTP {status}."
+                elif (
+                    isinstance(exc, TimeoutError) or getattr(exc, "code", None) == "SOURCE_TIMEOUT"
+                ):
+                    text_failure = " The text page did not answer within its time budget."
+            else:
+                row["bill_text"] = current.text
+                row["bill_text_version"] = current.version
+                row["bill_text_retrieved_at"] = current.retrieved_at
             row = {field: row[field] for field in BILL_FIELDS}
             warnings = []
+            if text_unread:
+                warnings.append(
+                    "PARTIAL: the Legislature's current bill text could not be read. "
+                    "This answer retains Open States' authors, actions, and votes; "
+                    "bill_text is null. Open bill_text_url for the text, or try again."
+                    + text_failure
+                )
             if dropped:
                 warnings.append(
                     f"PARTIAL: this bill has more member votes than one answer holds, so "
@@ -879,20 +931,27 @@ class OpenStates:
                 )
             if not row["votes"]:
                 warnings.append("Open States holds no roll call for this bill.")
-            warnings += [VOTE_OPTION_WARNING, DATE_WARNING, COMPILER_WARNING]
+            warnings += [BILL_TEXT_WARNING, VOTE_OPTION_WARNING, DATE_WARNING, COMPILER_WARNING]
             result = SourceQueryResult(
                 dataset_id=f"openstates/ca/bills/{chosen['identifier']}/{number}",
                 dataset_name=(
                     f"California {number} ({chosen['name'] or chosen['identifier']}) from "
                     "Open States"
+                    + (
+                        ", current bill text unavailable"
+                        if text_unread
+                        else ", with current text from the California Legislature"
+                    )
                 ),
                 domain=OPENSTATES_HOST,
-                source_url=row["leginfo_url"] or row["openstates_url"] or DOCS_URL,
-                query=f"{_API}{path}?{urlencode(params)}",
+                source_url=row["leginfo_url"] or row["bill_text_url"],
+                query=f"{_API}{path}?{urlencode(params)}; GET {row['bill_text_url']}",
                 query_url=None,
                 rows=[row],
                 returned_row_count=1,
-                completeness=Completeness.TRUNCATED if dropped else Completeness.COMPLETE,
+                completeness=(
+                    Completeness.TRUNCATED if dropped or text_unread else Completeness.COMPLETE
+                ),
                 source_updated_at=updated_at,
                 schema_sha256=_schema_hash("bill", BILL_FIELDS),
             )
@@ -900,10 +959,12 @@ class OpenStates:
                 result=result,
                 row_grain=BILL_GRAIN,
                 warnings=warnings,
-                rules=[OPENSTATES_RULE],
+                rules=[BILL_TEXT_RULE, OPENSTATES_RULE],
+                escalations=["CALIFORNIA_BILL_TEXT_UNREAD"] if text_unread else [],
             )
 
         return PreparedLookup(host=OPENSTATES_HOST, arguments=arguments, run=run)
 
     async def close(self) -> None:
         await self._http.close()
+        await self._bill_text.close()
