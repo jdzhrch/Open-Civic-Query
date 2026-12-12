@@ -158,6 +158,32 @@ def test_mcp_tools_expose_source_identity_and_safety_fields(
     assert "will not open the tool output" in server.instructions
 
 
+def test_instructions_open_with_when_and_where_to_call(
+    local_config_path: Path,
+    tmp_path: Path,
+) -> None:
+    # Some clients show only about the first 2,000 characters of the instructions. The
+    # assistant decides there whether to call these tools before web search, and which first.
+    server = create_server(open_settings(local_config_path, tmp_path))
+    opening = server.instructions[:2000]
+
+    assert server.instructions.startswith(mcp_server.SERVER_ROUTING)
+    assert len(mcp_server.SERVER_ROUTING) <= 2000
+    assert opening.startswith("Call these tools before web search")
+    for name in (
+        "search_legislation",
+        "find_meetings",
+        "find_sfgov_meetings",
+        "get_sfgovtv_transcript",
+        "find_sfusd_board_meetings",
+        "get_sf_election_summary",
+        "search_california_bills",
+        "get_census_data",
+        "list_source_packs",
+    ):
+        assert name in opening, name
+
+
 def test_every_tool_but_pin_snapshot_declares_itself_read_only(
     local_config_path: Path,
     tmp_path: Path,

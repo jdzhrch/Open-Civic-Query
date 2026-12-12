@@ -94,6 +94,42 @@ from opencivicquery.sources.usaspending import (
 )
 from opencivicquery.sources.usaspending import MAX_LIMIT as AWARDS_MAX_LIMIT
 
+SERVER_ROUTING = (
+    "Call these tools before web search when a question asks what a government body "
+    "decided, planned, or published; what someone said at a public meeting; what a law, "
+    "bill, or contract says; how voters decided; or how many of something a government "
+    "recorded. They return the record itself, with a link and a saved copy an editor can "
+    "check.\n\n"
+    "Where to start, by kind of question:\n"
+    "- A city or county body's decision, plan, or vote, a local law, or a contract the body "
+    "approved: search_legislation and find_meetings, then get_meeting_items and "
+    "get_item_votes, where the body publishes through Legistar, such as San Francisco "
+    "(client sfgov) and New York City (nyc).\n"
+    "- A San Francisco agency's, board's, or commission's plans and announcements: "
+    "find_sfgov_meetings (agendas and attached documents), find_sfgov_news, search_sfgov, "
+    "get_sfgov_page, and search_budget_analyst_reports.\n"
+    "- What someone said at a San Francisco meeting: find_sfgovtv_videos, then "
+    "get_sfgovtv_transcript with a phrase.\n"
+    "- San Francisco school board (SFUSD) plans and agenda items: find_sfusd_board_meetings, "
+    "then get_sfusd_board_agenda.\n"
+    "- San Francisco elections: find_sf_election_results, then "
+    "get_sf_election_summary.\n"
+    "- California bills and votes: search_california_bills, then "
+    "get_california_bill.\n"
+    "- Census figures for an area: get_census_data. An address's district: "
+    "geocode_address.\n"
+    "- Counts of city records, such as 311 calls, permits, evictions, police incidents, or "
+    "campaign money: list_source_packs, search_datasets, describe_dataset, query_dataset.\n"
+    "- New York City contracts: search_nyc_contracts. Federal awards: "
+    "search_federal_awards. Court opinions: search_court_opinions. SEC filings: "
+    "find_sec_filings. Nonprofit tax filings: search_nonprofits. Records requests others "
+    "filed: search_records_requests.\n\n"
+    "If a call is rejected, read the error. It names the argument to fix, and some errors "
+    "list the names to choose from. Fix it and retry before you turn to web search."
+)
+"""When to call these tools and which one to call first. Some clients show only about the
+first 2,000 characters of the instructions, so this block comes first and must fit there."""
+
 SERVER_INTRODUCTION = (
     "What OpenCivicQuery gives you: figures and facts taken straight from government records, "
     "not from news coverage. Each answer states the counting rule behind its figures and comes "
@@ -143,26 +179,12 @@ SERVER_GUIDE = (
     "remains unknown and do not expand the result into a broader claim. Never attach a "
     "dataset-wide quality, review, approval, certification, or publication label. "
     "Publication decisions belong to the newsroom's editorial process. Every successful "
-    "query returns a citable snapshot. To place a U.S. street address in census geographies "
-    "such as its county, tract, and block, call geocode_address. For American Community "
-    "Survey estimates for those geographies, call get_census_data. For city and county "
-    "meetings, agenda items, member votes, and legislation in places that publish through "
-    "Legistar, call find_meetings, get_meeting_items, get_item_votes, and "
-    "search_legislation. For a company's SEC filings, call find_sec_filings. For federal "
-    "contracts, grants, and other awards, call search_federal_awards. For New York City "
-    "agency contracts and their amounts, call search_nyc_contracts. For the text of "
-    "federal court opinions, call search_court_opinions. For a tax-exempt organization's "
-    "IRS Form 990 filings, call search_nonprofits and then get_nonprofit_filings. For news, "
-    "meeting pages, and documents on San Francisco's city website, SF.gov, call "
-    "find_sfgov_news, find_sfgov_meetings, and search_sfgov; get_sfgov_page returns the "
-    "text of one news or meeting page. For San Francisco meeting videos and what was said, "
-    "call find_sfgovtv_videos and get_sfgovtv_transcript. For Budget and Legislative Analyst "
-    "report links, call search_budget_analyst_reports. For San Francisco elections, call "
-    "find_sf_election_results and get_sf_election_summary. For SFUSD Board of Education "
-    "meetings and agenda items, call find_sfusd_board_meetings and get_sfusd_board_agenda. "
-    "For California state bills, their "
-    "authors, actions, "
-    "and how each legislator voted, call search_california_bills and get_california_bill. "
+    "query returns a citable snapshot. A company's SEC filings come from EDGAR, federal "
+    "awards from USAspending.gov, New York City contracts from the Comptroller's Checkbook "
+    "NYC, and court opinions from GovInfo. For a tax-exempt organization's IRS Form 990 "
+    "filings, call search_nonprofits and then get_nonprofit_filings. The SF.gov tools read "
+    "San Francisco's city website; get_sfgov_page returns the text of one news or meeting "
+    "page. search_budget_analyst_reports finds Budget and Legislative Analyst report links. "
     "Before you tell a reporter to file a San Francisco public records request, call "
     "search_records_requests to see whether someone already asked for the record, and "
     "get_records_request for what was released. Where search_muckrock_requests and "
@@ -187,7 +209,9 @@ SERVER_RULES = (
     "agency that publishes the dataset."
 )
 
-SERVER_INSTRUCTIONS = "\n\n".join((SERVER_INTRODUCTION, SERVER_GUIDE, SERVER_RULES))
+SERVER_INSTRUCTIONS = "\n\n".join(
+    (SERVER_ROUTING, SERVER_INTRODUCTION, SERVER_GUIDE, SERVER_RULES)
+)
 
 
 def _instructions(tools: tuple[str, ...]) -> str:
@@ -195,7 +219,8 @@ def _instructions(tools: tuple[str, ...]) -> str:
     if not tools:
         return SERVER_INSTRUCTIONS
     return (
-        f"This server offers these OpenCivicQuery tools: {', '.join(tools)}. They follow "
+        f"This server offers these OpenCivicQuery tools: {', '.join(tools)}. Call them "
+        "before web search when a question is about the records they read. They follow "
         "OpenCivicQuery's evidence rules: every successful answer returns a citable snapshot."
         f"\n\n{SERVER_RULES}"
     )
@@ -644,9 +669,10 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="list_source_packs",
         description=(
-            "List the portals and datasets that a source pack documents, with the date each "
-            "pack was last checked against live data. Datasets outside these packs are still "
-            "queryable, but their responses carry a ROW GRAIN UNKNOWN warning."
+            "Which open datasets have checked counting rules? List the portals and datasets that a "
+            "source pack documents, with the date each pack was last checked against live data. "
+            "Datasets outside these packs are still queryable, but their responses carry a ROW "
+            "GRAIN UNKNOWN warning."
         ),
     )
     async def list_source_packs(ctx: Context[AppState]) -> Annotated[CallToolResult, dict]:
@@ -657,10 +683,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_datasets",
         description=(
-            "Search the Socrata catalog for datasets. Leave domain empty to search every "
-            "portal, or give a portal hostname to search one. Each result says whether a "
-            "source pack documents it. Search results do not carry a quality, review, "
-            "reliability, or publication status."
+            "Which public records or open datasets cover a topic in a place, such as evictions or "
+            "311 calls? Search the Socrata catalog for datasets. Leave domain empty to search "
+            "every portal, or give a portal hostname to search one. Each result says whether a "
+            "source pack documents it. Search results do not carry a quality, review, reliability, "
+            "or publication status."
         ),
     )
     async def search_datasets(
@@ -686,7 +713,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="describe_dataset",
         description=(
-            "Return a dataset schema, source update time, and, when a source pack documents "
+            "What does one row of an open dataset mean, and how should it be counted? "
+            "Return a Socrata dataset's schema, source update time, and, when a source pack "
+            "documents "
             "it, the row grain, counting guidance, and caveats. Call this before writing a "
             "query."
         ),
@@ -712,7 +741,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="query_dataset",
         description=(
-            "Run a read-only SoQL query with a mandatory row ceiling. The response on success "
+            "How many records of a kind did a government publish on an open data portal, and "
+            "which ones? Run a read-only SoQL query on a Socrata portal with a mandatory row "
+            "ceiling. The response on success "
             "states completeness, warnings, methodology, source update time, the public "
             "dataset page, the exact query, a public live-result query_url when the source "
             "supports one, and the URI of an immutable evidence snapshot. If completeness is "
@@ -775,17 +806,17 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="geocode_address",
         description=(
-            "Look up one U.S. street address in the U.S. Census Bureau's Census Geocoder. "
-            "Returns each matched address with approximate coordinates and the census "
-            "geographies that contain it: state, county, county subdivision, place, census "
-            "tract, 2020 census block, congressional and state legislative districts. Use it "
-            "to join an address in a records query to census geography. The response has the "
-            "same shape as query_dataset, including warnings, presentation_rules, a public "
-            "query_url, and an evidence snapshot; obey every presentation rule. Use it only "
-            "for places in public records or places the user names. Never use it to find "
-            "where a private person lives, or to turn an address that a portal generalized "
-            "on purpose, such as a block or an intersection, into a point. Failures return "
-            "isError=true with an error object."
+            "Which county, census tract, or congressional or legislative district is an address "
+            "in? Look up one U.S. street address in the U.S. Census Bureau's Census Geocoder. "
+            "Returns each matched address with approximate coordinates and the census geographies "
+            "that contain it: state, county, county subdivision, place, census tract, 2020 census "
+            "block, congressional and state legislative districts. Use it to join an address in a "
+            "records query to census geography. The response has the same shape as query_dataset, "
+            "including warnings, presentation_rules, a public query_url, and an evidence snapshot; "
+            "obey every presentation rule. Use it only for places in public records or places the "
+            "user names. Never use it to find where a private person lives, or to turn an address "
+            "that a portal generalized on purpose, such as a block or an intersection, into a "
+            "point. Failures return isError=true with an error object."
         ),
     )
     async def geocode_address(
@@ -845,18 +876,18 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="find_meetings",
         description=(
-            "Find public meetings of a city or county that publishes its agendas in Granicus "
-            "Legistar: councils, committees, boards, and commissions. Returns each meeting "
-            "with its agenda and minutes PDF links, the minutes status, and the meeting page "
-            "to cite. The response has the same shape as query_dataset, including warnings, "
-            "presentation_rules, a public query_url, and an evidence snapshot; obey every "
-            "presentation rule. Some jurisdictions, such as New York City, require their own "
-            "token, and a tool error says when this server lacks one. When a jurisdiction's "
-            "API cannot list meetings because of a setting on its side, as San Francisco's "
-            "cannot, the tool reads its public Legistar calendar page instead, at most two "
-            "calendar years per call, and says so; pass such a meeting's EventId and "
-            "EventGuid to get_meeting_items and get_item_votes. Failures return isError=true "
-            "with an error object."
+            "When did a city council, county board, committee, or commission meet, and where are "
+            "its agenda and minutes? Find public meetings of a city or county that publishes its "
+            "agendas in Granicus Legistar: councils, committees, boards, and commissions. Returns "
+            "each meeting with its agenda and minutes PDF links, the minutes status, and the "
+            "meeting page to cite. The response has the same shape as query_dataset, including "
+            "warnings, presentation_rules, a public query_url, and an evidence snapshot; obey "
+            "every presentation rule. Some jurisdictions, such as New York City, require their own "
+            "token, and a tool error says when this server lacks one. When a jurisdiction's API "
+            "cannot list meetings because of a setting on its side, as San Francisco's cannot, the "
+            "tool reads its public Legistar calendar page instead, at most two calendar years per "
+            "call, and says so; pass such a meeting's EventId and EventGuid to get_meeting_items "
+            "and get_item_votes. Failures return isError=true with an error object."
         ),
     )
     async def find_meetings(
@@ -897,13 +928,13 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_meeting_items",
         description=(
-            "List the agenda items of one Legistar meeting, with the action, result, tally, "
-            "mover, and seconder the clerk recorded for each. Use an EventId that "
-            "find_meetings returned for the same client. When the jurisdiction's API cannot "
-            "answer or has stopped updating, as San Francisco's has, pass event_guid too: "
-            "the tool then reads the meeting's public Legistar page and says so. That page "
-            "has one row per action recorded on a legislative file, with file number, "
-            "action, and result. Same response shape and rules as query_dataset."
+            "What did a council or board take up and decide at a meeting? List the agenda items of "
+            "one Legistar meeting, with the action, result, tally, mover, and seconder the clerk "
+            "recorded for each. Use an EventId that find_meetings returned for the same client. "
+            "When the jurisdiction's API cannot answer or has stopped updating, as San Francisco's "
+            "has, pass event_guid too: the tool then reads the meeting's public Legistar page and "
+            "says so. That page has one row per action recorded on a legislative file, with file "
+            "number, action, and result. Same response shape and rules as query_dataset."
         ),
     )
     async def get_meeting_items(
@@ -926,13 +957,13 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_item_votes",
         description=(
-            "List each member's vote on one agenda item of a Legistar meeting, as the clerk "
-            "recorded it. Use the EventId from find_meetings and the EventItemId from "
-            "get_meeting_items. When the jurisdiction's API cannot answer or has stopped "
-            "updating, as San Francisco's has, pass event_guid too: the tool then reads the "
-            "roll call from the action's public Legistar page and says so. A matter's "
-            "History from search_legislation gives the EventId, EventGuid, and EventItemId "
-            "of each action. Same response shape and rules as query_dataset."
+            "How did each member vote on an agenda item? List each member's vote on one agenda "
+            "item of a Legistar meeting, as the clerk recorded it. Use the EventId from "
+            "find_meetings and the EventItemId from get_meeting_items. When the jurisdiction's API "
+            "cannot answer or has stopped updating, as San Francisco's has, pass event_guid too: "
+            "the tool then reads the roll call from the action's public Legistar page and says so. "
+            "A matter's History from search_legislation gives the EventId, EventGuid, and "
+            "EventItemId of each action. Same response shape and rules as query_dataset."
         ),
     )
     async def get_item_votes(
@@ -963,16 +994,17 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_legislation",
         description=(
-            "Search a jurisdiction's Legistar legislation, such as ordinances, resolutions, "
-            "and reports, by words in the title or name or by exact file number, optionally "
-            "within an introduction date range. Returns each matter's type, status, body, "
-            "dates, and page link, newest first. When the jurisdiction's API copy has "
-            "stopped updating or cannot answer, as San Francisco's has, the tool reads the "
-            "public Legistar search page and matter pages instead and says so: it returns "
-            "current matters, a file-number match first and the rest in the page's own "
-            "order, with sponsors for the first ten listed, and, for a search by one file "
-            "number, that matter's action history with the IDs get_item_votes needs. Same "
-            "response shape and rules as query_dataset."
+            "What ordinances, resolutions, or other measures did a city council or county board "
+            "take up on a topic, and where do they stand? Search a jurisdiction's Legistar "
+            "legislation, such as ordinances, resolutions, and reports, by words in the title or "
+            "name or by exact file number, optionally within an introduction date range. Returns "
+            "each matter's type, status, body, dates, and page link, newest first. When the "
+            "jurisdiction's API copy has stopped updating or cannot answer, as San Francisco's "
+            "has, the tool reads the public Legistar search page and matter pages instead and says "
+            "so: it returns current matters, a file-number match first and the rest in the page's "
+            "own order, with sponsors for the first ten listed, and, for a search by one file "
+            "number, that matter's action history with the IDs get_item_votes needs. Same response "
+            "shape and rules as query_dataset."
         ),
     )
     async def search_legislation(
@@ -1018,11 +1050,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="find_sec_filings",
         description=(
-            "List one company's filings in the SEC's EDGAR system, newest first, with links "
-            "to each filing index and main document. Give a ticker, a CIK, or the exact EDGAR "
-            "company name; a name that is not exact returns candidates and is never guessed. "
-            "A row shows that a filing was submitted and says nothing about its content. Same "
-            "response shape and rules as query_dataset. Failures return isError=true."
+            "What has a public company filed with the SEC? List one company's filings in the SEC's "
+            "EDGAR system, newest first, with links to each filing index and main document. Give a "
+            "ticker, a CIK, or the exact EDGAR company name; a name that is not exact returns "
+            "candidates and is never guessed. A row shows that a filing was submitted and says "
+            "nothing about its content. Same response shape and rules as query_dataset. Failures "
+            "return isError=true."
         ),
     )
     async def find_sec_filings(
@@ -1090,13 +1123,14 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_federal_awards",
         description=(
-            "Find federal prime awards on USAspending.gov, such as contracts, grants, loans, "
-            "direct payments, or other assistance, by keyword, recipient name, or the state "
-            "and county where the work is done. Rows are sorted by award amount, largest "
-            "first, and each links to its public award page. The date range returns awards "
-            "with activity in that period, so check each award's start date before calling it "
-            "new. Same response shape and rules as query_dataset; this source offers no "
-            "rerunnable link, so the response carries the exact request body instead."
+            "Which federal contracts, grants, or loans went to a recipient or a place? Find "
+            "federal prime awards on USAspending.gov, such as contracts, grants, loans, direct "
+            "payments, or other assistance, by keyword, recipient name, or the state and county "
+            "where the work is done. Rows are sorted by award amount, largest first, and each "
+            "links to its public award page. The date range returns awards with activity in that "
+            "period, so check each award's start date before calling it new. Same response shape "
+            "and rules as query_dataset; this source offers no rerunnable link, so the response "
+            "carries the exact request body instead."
         ),
     )
     async def search_federal_awards(
@@ -1173,17 +1207,18 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_nyc_contracts",
         description=(
-            "Find New York City agency contracts on Checkbook NYC, the City Comptroller's "
-            "site: by contract ID, agency code, vendor code, or city fiscal year of "
-            "registration, optionally narrowed by whole words in the vendor name. Rows give "
-            "the vendor, agency, purpose, original and current amounts, version, start, end, "
-            "and registration dates, award method, and procurement ID (PIN). Registered "
-            "expense contracts have one row per prime vendor and one per subcontractor, so "
-            "count contracts by distinct ID. Without fiscal_year each contract shows its "
-            "latest version; the source does not list amendments one by one. Use "
-            "next_query_args with the same filters for the next page. Same response shape and "
-            "rules as query_dataset; the source answers only POST requests, so the response "
-            "carries the exact request body instead of a rerunnable link."
+            "Which New York City agency contracts went to a vendor, and for how much? Find New "
+            "York City agency contracts on Checkbook NYC, the City Comptroller's site: by contract "
+            "ID, agency code, vendor code, or city fiscal year of registration, optionally "
+            "narrowed by whole words in the vendor name. Rows give the vendor, agency, purpose, "
+            "original and current amounts, version, start, end, and registration dates, award "
+            "method, and procurement ID (PIN). Registered expense contracts have one row per prime "
+            "vendor and one per subcontractor, so count contracts by distinct ID. Without "
+            "fiscal_year each contract shows its latest version; the source does not list "
+            "amendments one by one. Use next_query_args with the same filters for the next page. "
+            "Same response shape and rules as query_dataset; the source answers only POST "
+            "requests, so the response carries the exact request body instead of a rerunnable "
+            "link."
         ),
     )
     async def search_nyc_contracts(
@@ -1295,11 +1330,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_court_opinions",
         description=(
-            "Search federal court opinions in GovInfo's United States Courts Opinions "
-            "collection. Returns GovInfo's count of matching opinion documents and the "
-            "top-ranked page, with a public link to each opinion. Use it for what opinions "
-            "say. It covers only selected federal courts, mostly from 2004 on, and holds no "
-            "dockets. Same response shape and rules as query_dataset."
+            "What did a federal court rule or write in an opinion? Search federal court opinions "
+            "in GovInfo's United States Courts Opinions collection. Returns GovInfo's count of "
+            "matching opinion documents and the top-ranked page, with a public link to each "
+            "opinion. Use it for what opinions say. It covers only selected federal courts, mostly "
+            "from 2004 on, and holds no dockets. Same response shape and rules as query_dataset."
         ),
     )
     async def search_court_opinions(
@@ -1352,12 +1387,13 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_nonprofits",
         description=(
-            "Find tax-exempt organizations by name in ProPublica's Nonprofit Explorer, which "
-            "republishes the IRS list of exempt organizations. Returns each match's EIN, "
-            "name, city, and state, in ProPublica's relevance order, at most 25 per call. The "
-            "words also match city names, so check each row. Use an EIN with "
-            "get_nonprofit_filings. Use next_query_args with the original name and state "
-            "to fetch the next page. Same response shape and rules as query_dataset."
+            "Is an organization tax-exempt, and what is its EIN? Find tax-exempt organizations by "
+            "name in ProPublica's Nonprofit Explorer, which republishes the IRS list of exempt "
+            "organizations. Returns each match's EIN, name, city, and state, in ProPublica's "
+            "relevance order, at most 25 per call. The words also match city names, so check each "
+            "row. Use an EIN with get_nonprofit_filings. Use next_query_args with the original "
+            "name and state to fetch the next page. Same response shape and rules as "
+            "query_dataset."
         ),
     )
     async def search_nonprofits(
@@ -1397,11 +1433,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_nonprofit_filings",
         description=(
-            "List one tax-exempt organization's IRS Form 990, 990-EZ, and 990-PF filings "
-            "from ProPublica's Nonprofit Explorer, newest tax period first, with total "
-            "revenue, expenses, assets, and liabilities where the IRS extracted them, and a "
-            "link to each filed document. Give the organization's EIN from search_nonprofits. "
-            "Same response shape and rules as query_dataset."
+            "How much does a nonprofit take in, spend, and hold, by its IRS filings? List one "
+            "tax-exempt organization's IRS Form 990, 990-EZ, and 990-PF filings from ProPublica's "
+            "Nonprofit Explorer, newest tax period first, with total revenue, expenses, assets, "
+            "and liabilities where the IRS extracted them, and a link to each filed document. Give "
+            "the organization's EIN from search_nonprofits. Same response shape and rules as "
+            "query_dataset."
         ),
     )
     async def get_nonprofit_filings(
@@ -1434,13 +1471,14 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_records_requests",
         description=(
-            "Search the public records requests that people filed and San Francisco departments "
-            "published on the city's request portal, newest request first, at most 100 per "
-            "call: by words in the request, department, request date, and open or closed. "
-            "Use it before telling a reporter to file a request, to find whether someone "
-            "already asked for the record. The Police Department and the Sheriff's Office use "
-            "their own portals and are not here. Open a request with get_records_request for "
-            "its released documents. Same response shape and rules as query_dataset."
+            "Has someone already asked San Francisco for these records? Search the public records "
+            "requests that people filed and San Francisco departments published on the city's "
+            "request portal, newest request first, at most 100 per call: by words in the request, "
+            "department, request date, and open or closed. Use it before telling a reporter to "
+            "file a request, to find whether someone already asked for the record. The Police "
+            "Department and the Sheriff's Office use their own portals and are not here. Open a "
+            "request with get_records_request for its released documents. Same response shape and "
+            "rules as query_dataset."
         ),
     )
     async def search_records_requests(
@@ -1510,11 +1548,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_records_request",
         description=(
-            "Read one public records request on San Francisco's request portal: its full "
-            "text, department, status, the documents the portal lists as released with a "
-            "link to each, and its public history, including why it was closed. Give the "
-            "request number from search_records_requests, such as 22-5613. The tool does not "
-            "open the documents. Same response shape and rules as query_dataset."
+            "What did a San Francisco department release for a records request? Read one public "
+            "records request on San Francisco's request portal: its full text, department, status, "
+            "the documents the portal lists as released with a link to each, and its public "
+            "history, including why it was closed. Give the request number from "
+            "search_records_requests, such as 22-5613. The tool does not open the documents. Same "
+            "response shape and rules as query_dataset."
         ),
     )
     async def get_records_request(
@@ -1547,11 +1586,13 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="find_sfgovtv_videos",
         description=(
-            "Find videos in a San Francisco public body's SFGovTV archive, newest first. "
-            "The body text must identify one archive. Filter by meeting date and words in "
-            "the meeting name. The result gives video, agenda, minutes, and caption links "
-            "where applicable. Use the clip number with get_sfgovtv_transcript. Same response "
-            "shape and rules as query_dataset."
+            "Is there video of a San Francisco Board of Supervisors, committee, or commission "
+            "meeting, and where are its captions? Find videos in a San Francisco public body's "
+            "SFGovTV archive, newest first. The body text must identify one archive; text that "
+            "matches several archives or none returns the archive names to choose from. Filter "
+            "by meeting date and words in the meeting name. The result gives video, agenda, "
+            "minutes, and caption links where applicable. Use the clip number with "
+            "get_sfgovtv_transcript. Same response shape and rules as query_dataset."
         ),
     )
     async def find_sfgovtv_videos(
@@ -1596,10 +1637,10 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_sfgovtv_transcript",
         description=(
-            "Read a San Francisco SFGovTV meeting's live captions. Search for a phrase or "
-            "read the captions in file order from an optional start time. "
-            "Use a clip number from find_sfgovtv_videos. Check "
-            "any quote against the video. Same response shape and rules as query_dataset."
+            "What did someone say at a San Francisco public meeting? Read a San Francisco SFGovTV "
+            "meeting's live captions. Search for a phrase or read the captions in file order from "
+            "an optional start time. Use a clip number from find_sfgovtv_videos. Check any quote "
+            "against the video. Same response shape and rules as query_dataset."
         ),
     )
     async def get_sfgovtv_transcript(
@@ -1645,10 +1686,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_budget_analyst_reports",
         description=(
-            "Find San Francisco Budget and Legislative Analyst reports in the Board of "
-            "Supervisors archive by title words and section year, newest first. The result "
-            "gives report dates and PDF links. Newer reports may be on SF.gov. Same response "
-            "shape and rules as query_dataset."
+            "What did San Francisco's Budget and Legislative Analyst report on a topic? Find San "
+            "Francisco Budget and Legislative Analyst reports in the Board of Supervisors archive "
+            "by title words and section year, newest first. The result gives report dates and PDF "
+            "links. Newer reports may be on SF.gov. Same response shape and rules as "
+            "query_dataset."
         ),
     )
     async def search_budget_analyst_reports(
@@ -1684,9 +1726,10 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="find_sf_election_results",
         description=(
-            "Find report file links for a San Francisco election by election date. "
-            "The result lists available release IDs and defaults to the newest vote count release. "
-            "Same response shape and rules as query_dataset."
+            "Where are the official results of a San Francisco election? Find report file links "
+            "for a San Francisco election by election date. The result lists available release IDs "
+            "and defaults to the newest vote count release. Same response shape and rules as "
+            "query_dataset."
         ),
     )
     async def find_sf_election_results(
@@ -1711,10 +1754,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_sf_election_summary",
         description=(
-            "Read turnout, precincts reported, and candidate or choice votes from a San Francisco "
+            "How did San Francisco voters decide a contest or measure, and what was turnout? Read "
+            "turnout, precincts reported, and candidate or choice votes from a San Francisco "
             "election summary. Select a release ID or date, or use the newest vote count release. "
-            "The summary gives first-choice votes for ranked-choice contests. "
-            "Same response shape and rules as query_dataset."
+            "The summary gives first-choice votes for ranked-choice contests. Same response shape "
+            "and rules as query_dataset."
         ),
     )
     async def get_sf_election_summary(
@@ -1756,9 +1800,10 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="find_sfusd_board_meetings",
         description=(
-            "Find SFUSD Board of Education meetings by date and words in the meeting name, "
-            "newest first. Use a meeting ID with get_sfusd_board_agenda. "
-            "Same response shape and rules as query_dataset."
+            "When did the San Francisco school board meet? Find SFUSD Board of Education "
+            "meetings on BoardDocs by date and words in the meeting name, newest first. Use a "
+            "meeting ID with get_sfusd_board_agenda, which lists what the board took up. Same "
+            "response shape and rules as query_dataset."
         ),
     )
     async def find_sfusd_board_meetings(
@@ -1789,9 +1834,10 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_sfusd_board_agenda",
         description=(
-            "Read one SFUSD Board of Education meeting’s agenda categories, item titles, "
-            "action types, and attachment flags. Use the ID from find_sfusd_board_meetings. "
-            "Same response shape and rules as query_dataset."
+            "What did the San Francisco school board take up at a meeting? Read one SFUSD Board of "
+            "Education meeting’s agenda categories, item titles, action types, and attachment "
+            "flags. Use the ID from find_sfusd_board_meetings. Same response shape and rules as "
+            "query_dataset."
         ),
     )
     async def get_sfusd_board_agenda(
@@ -1818,14 +1864,14 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         name="search_muckrock_requests",
         opt_in=True,
         description=(
+            "Has someone already obtained these records from a city or county through MuckRock? "
             "Search the public records requests that people filed through MuckRock with the "
-            "agencies of one city or county, by words in the request title, MuckRock status, "
-            "and submission date. MuckRock lists the lowest request numbers first, roughly "
-            "oldest first, so set submitted_from to reach recent requests. Use it before "
-            "telling a reporter to file a request, to find whether someone already obtained "
-            "the record. Runs with the newsroom's own MuckRock account. Open a request with "
-            "get_muckrock_request for the agency's messages and files. Same response shape "
-            "and rules as query_dataset."
+            "agencies of one city or county, by words in the request title, MuckRock status, and "
+            "submission date. MuckRock lists the lowest request numbers first, roughly oldest "
+            "first, so set submitted_from to reach recent requests. Use it before telling a "
+            "reporter to file a request, to find whether someone already obtained the record. Runs "
+            "with the newsroom's own MuckRock account. Open a request with get_muckrock_request "
+            "for the agency's messages and files. Same response shape and rules as query_dataset."
         ),
     )
     async def search_muckrock_requests(
@@ -1906,10 +1952,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         name="get_muckrock_request",
         opt_in=True,
         description=(
-            "Read one public records request on MuckRock: its text, agency, status, the "
-            "messages exchanged with the agency, and the files the agency sent, with a link to "
-            "each. Give the request number from search_muckrock_requests, such as 1486. The "
-            "tool does not open the files. Same response shape and rules as query_dataset."
+            "What did an agency send in reply to a MuckRock request? Read one public records "
+            "request on MuckRock: its text, agency, status, the messages exchanged with the "
+            "agency, and the files the agency sent, with a link to each. Give the request number "
+            "from search_muckrock_requests, such as 1486. The tool does not open the files. Same "
+            "response shape and rules as query_dataset."
         ),
     )
     async def get_muckrock_request(
@@ -1935,15 +1982,15 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="find_sfgov_news",
         description=(
-            "List news pages on SF.gov, San Francisco's city website, dated in a range, "
-            "newest first, for one agency or for all. Returns each page's date, title, "
-            "type label, summary, and public link. Give agency as the exact name SF.gov "
-            "uses, such as Office of the Mayor; an inexact name returns the names that "
-            "match instead of a guess. The lookup reads the 500 newest items and reports a "
-            "range it could not reach as partial. The server runs one SF.gov lookup at a "
-            "time, so call the SF.gov tools one after another. When SF.gov cannot be reached, "
-            "the answer comes from a daily copy and says so. The response carries warnings, "
-            "presentation_rules to obey, and an evidence snapshot."
+            "What did a San Francisco agency or the Mayor's office announce? List news pages on "
+            "SF.gov, San Francisco's city website, dated in a range, newest first, for one agency "
+            "or for all. Returns each page's date, title, type label, summary, and public link. "
+            "Give agency as the exact name SF.gov uses, such as Office of the Mayor; an inexact "
+            "name returns the names that match instead of a guess. The lookup reads the 500 newest "
+            "items and reports a range it could not reach as partial. The server runs one SF.gov "
+            "lookup at a time, so call the SF.gov tools one after another. When SF.gov cannot be "
+            "reached, the answer comes from a daily copy and says so. The response carries "
+            "warnings, presentation_rules to obey, and an evidence snapshot."
         ),
     )
     async def find_sfgov_news(
@@ -1966,19 +2013,19 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="find_sfgov_meetings",
         description=(
-            "List the meeting pages one San Francisco board, commission, or department "
-            "published on SF.gov for a date range, newest first. Returns each page's "
-            "meeting date, start time, title, cancelled flag, and link (the page carries "
-            "the agenda), the files staff attached with their headings, such as minutes, "
-            "and video links. Give agency as the exact name SF.gov uses, such as Police "
-            "Commission; an inexact name returns the names that match. SF.gov has no "
-            "minutes field, so read a file's heading and title before you call it the "
-            "minutes. A page with no readable date is listed last whatever the dates. For "
-            "the Board of Supervisors and its committees, use find_meetings with client "
-            "sfgov. The server runs one SF.gov lookup at a time, so call the SF.gov tools "
-            "one after another. When SF.gov cannot be reached, the answer comes from a daily "
-            "copy and says so. The response carries warnings, presentation_rules to obey, "
-            "and an evidence snapshot."
+            "What did a San Francisco board, commission, or department plan or take up at its "
+            "meetings, and what documents did it post? List the meeting pages one San Francisco "
+            "board, commission, or department published on SF.gov for a date range, newest first. "
+            "Returns each page's meeting date, start time, title, cancelled flag, and link (the "
+            "page carries the agenda), the files staff attached with their headings, such as "
+            "minutes, and video links. Give agency as the exact name SF.gov uses, such as Police "
+            "Commission; an inexact name returns the names that match. SF.gov has no minutes "
+            "field, so read a file's heading and title before you call it the minutes. A page with "
+            "no readable date is listed last whatever the dates. For the Board of Supervisors and "
+            "its committees, use find_meetings with client sfgov. The server runs one SF.gov "
+            "lookup at a time, so call the SF.gov tools one after another. When SF.gov cannot be "
+            "reached, the answer comes from a daily copy and says so. The response carries "
+            "warnings, presentation_rules to obey, and an evidence snapshot."
         ),
     )
     async def find_sfgov_meetings(
@@ -2001,15 +2048,15 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_sfgov",
         description=(
-            "Find pages on SF.gov, San Francisco's city website, by words in the title, or "
-            "files in SF.gov's document library by words in the title or description. A "
-            "page search covers every kind of page: news, meetings, reports, agency pages, "
-            "and events. Returns at most 50 rows in the site's own order, each with its "
-            "public link. It cannot be limited to one agency; for one agency's news or "
-            "meetings use find_sfgov_news or find_sfgov_meetings. The server runs one "
-            "SF.gov lookup at a time, so call the SF.gov tools one after another. When SF.gov "
-            "cannot be reached, the answer comes from a daily copy and says so. The response "
-            "carries warnings, presentation_rules to obey, and an evidence snapshot."
+            "Where is a San Francisco city report, plan, page, or document? Find pages on SF.gov, "
+            "San Francisco's city website, by words in the title, or files in SF.gov's document "
+            "library by words in the title or description. A page search covers every kind of "
+            "page: news, meetings, reports, agency pages, and events. Returns at most 50 rows in "
+            "the site's own order, each with its public link. It cannot be limited to one agency; "
+            "for one agency's news or meetings use find_sfgov_news or find_sfgov_meetings. The "
+            "server runs one SF.gov lookup at a time, so call the SF.gov tools one after another. "
+            "When SF.gov cannot be reached, the answer comes from a daily copy and says so. The "
+            "response carries warnings, presentation_rules to obey, and an evidence snapshot."
         ),
     )
     async def search_sfgov(
@@ -2045,13 +2092,13 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_sfgov_page",
         description=(
-            "Return the text of one SF.gov news or meeting page: for news, the body; for a "
-            "meeting page, the overview and each agenda item's title and text. Give the "
-            "page_id of a row from find_sfgov_news, find_sfgov_meetings, or search_sfgov. The "
-            "server runs one SF.gov lookup at a time, so call the SF.gov tools one after "
-            "another. When SF.gov cannot be reached, the answer comes from a daily copy and "
-            "says so. The response carries warnings, presentation_rules to obey, and an "
-            "evidence snapshot."
+            "What does a San Francisco city news release or meeting agenda say? Return the text of "
+            "one SF.gov news or meeting page: for news, the body; for a meeting page, the overview "
+            "and each agenda item's title and text. Give the page_id of a row from "
+            "find_sfgov_news, find_sfgov_meetings, or search_sfgov. The server runs one SF.gov "
+            "lookup at a time, so call the SF.gov tools one after another. When SF.gov cannot be "
+            "reached, the answer comes from a daily copy and says so. The response carries "
+            "warnings, presentation_rules to obey, and an evidence snapshot."
         ),
     )
     async def get_sfgov_page(
@@ -2084,11 +2131,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_california_bills",
         description=(
-            "Search bills and resolutions of the California Legislature, through Open States, "
-            "by words, by the member who sponsored them, or by recent action, in one session. "
-            "Returns Open States' count of matches and the first 20, most recent action "
-            "first, each with its status and a link to the Legislature's page. Same response "
-            "shape and rules as query_dataset."
+            "Which California bills deal with a topic or come from a legislator? Search bills and "
+            "resolutions of the California Legislature, through Open States, by words, by the "
+            "member who sponsored them, or by recent action, in one session. Returns Open States' "
+            "count of matches and the first 20, most recent action first, each with its status and "
+            "a link to the Legislature's page. Same response shape and rules as query_dataset."
         ),
     )
     async def search_california_bills(
@@ -2148,9 +2195,10 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_california_bill",
         description=(
-            "Read one California bill or resolution through Open States: its authors and "
-            "coauthors, every recorded action, and each roll call with its tally and how each "
-            "member voted. Same response shape and rules as query_dataset."
+            "Who wrote a California bill, what happened to it, and how did legislators vote? Read "
+            "one California bill or resolution through Open States: its authors and coauthors, "
+            "every recorded action, and each roll call with its tally and how each member voted. "
+            "Same response shape and rules as query_dataset."
         ),
     )
     async def get_california_bill(
@@ -2180,6 +2228,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_census_data",
         description=(
+            "What is the population, income, housing, or other census figure for an area? "
             "Get American Community Survey 5-year estimates from the U.S. Census Bureau's "
             "Census Data API for one or more geographies, such as every tract in a county. "
             "Each row is one geography, with the requested variables exactly as the API "
