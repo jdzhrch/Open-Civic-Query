@@ -51,6 +51,7 @@ from opencivicquery.sources.legiscan import EARLIEST_YEAR as LEGISCAN_EARLIEST_Y
 from opencivicquery.sources.legiscan import LATEST_YEAR as LEGISCAN_LATEST_YEAR
 from opencivicquery.sources.legiscan import LEGISCAN_HOST, LegiScan
 from opencivicquery.sources.legiscan import MAX_BILL_LENGTH as LEGISCAN_MAX_BILL
+from opencivicquery.sources.legiscan import MAX_SESSION_LENGTH as LEGISCAN_MAX_SESSION
 from opencivicquery.sources.legiscan import MAX_STATE_LENGTH as LEGISCAN_MAX_STATE
 from opencivicquery.sources.legiscan import MAX_TEXT_LENGTH as LEGISCAN_MAX_TEXT
 from opencivicquery.sources.legistar import LEGISTAR_HOST, Legistar
@@ -218,9 +219,7 @@ SERVER_RULES = (
     "agency that publishes the dataset."
 )
 
-SERVER_INSTRUCTIONS = "\n\n".join(
-    (SERVER_ROUTING, SERVER_INTRODUCTION, SERVER_GUIDE, SERVER_RULES)
-)
+SERVER_INSTRUCTIONS = "\n\n".join((SERVER_ROUTING, SERVER_INTRODUCTION, SERVER_GUIDE, SERVER_RULES))
 
 
 def _instructions(tools: tuple[str, ...]) -> str:
@@ -391,12 +390,21 @@ STATE_SESSION_FIELD = Field(
 )
 LEGISCAN_YEAR_FIELD = Field(
     description=(
-        "Optional year; the tool reads the session that covers it, such as 2025 for the 119th "
-        "Congress. Without it, the newest regular session that has begun. The answer names the "
-        "session it read."
+        "Optional year; the tool reads the regular session that covers it, such as 2025 for "
+        "the 119th Congress. Without it, the newest regular session that LegiScan does not "
+        "mark as prefiling. The answer names the session it read."
     ),
     ge=LEGISCAN_EARLIEST_YEAR,
     le=LEGISCAN_LATEST_YEAR,
+)
+LEGISCAN_SESSION_FIELD = Field(
+    description=(
+        "Optional session, for a year with more than one, such as a special session: its name "
+        "as LegiScan lists it, such as 2025 2nd Special Session, or its session_id. An answer "
+        "for a year lists that year's other sessions with their session_ids."
+    ),
+    min_length=1,
+    max_length=LEGISCAN_MAX_SESSION,
 )
 EVENT_GUID_FIELD = Field(
     description=(
@@ -673,7 +681,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     offered: list[str] = []
 
     def tool(
-        *, name: str, description: str, read_only: bool = True, opt_in: bool = False
+        *,
+        name: str,
+        description: str,
+        read_only: bool = True,
+        opt_in: bool = False,
+        local_only: bool = False,
     ) -> Callable[[Any], Any]:
         """Register a tool, or skip it when settings.tools names others.
 
@@ -688,7 +701,19 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         MuckRock tools need each newsroom's own account, and the LegiScan tools the user's
         own key, so only the Claude Desktop extension offers them, and the hosted server,
         which offers every tool by default, does not.
+
+        A local_only tool runs only over stdio, where the one user is the person who started
+        the server on their own computer. A server on HTTP refuses to start when
+        settings.tools names one: the LegiScan key is registered for personal, internal use,
+        so no deployment that others reach may offer its tools, and a server that will not
+        start makes a wrong setting plain, where a tool that disappears without a word could
+        pass for a working setup.
         """
+        if local_only and name in settings.tools and settings.transport != "stdio":
+            raise ConfigurationError(
+                f"OPENCIVICQUERY_TOOLS names {name}, which runs only on the user's own computer "
+                "over stdio, with the user's own LegiScan key. A server on HTTP never offers it."
+            )
         offered.append(name)
         if (settings.tools or opt_in) and name not in settings.tools:
             return lambda function: function
@@ -801,14 +826,16 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         offset: Annotated[
             int,
             Field(
-                ge=0, le=MAX_QUERY_OFFSET,
+                ge=0,
+                le=MAX_QUERY_OFFSET,
                 description="Rows to skip. Reuse the same order_by with a unique tie breaker.",
             ),
         ] = 0,
         full_text: Annotated[
             str | None,
             Field(
-                min_length=1, max_length=MAX_FULL_TEXT_LENGTH,
+                min_length=1,
+                max_length=MAX_FULL_TEXT_LENGTH,
                 description="Plain search terms for Socrata's full-text index across fields.",
             ),
         ] = None,
@@ -2289,6 +2316,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="search_congress_bills",
         opt_in=True,
+        local_only=True,
         description=(
             "Which bills in Congress deal with a topic? Search the bills and resolutions of the "
             "U.S. Congress with LegiScan's full text search, in one Congress. Returns LegiScan's "
@@ -2325,6 +2353,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_congress_bill",
         opt_in=True,
+        local_only=True,
         description=(
             "Who sponsored a bill in Congress, what happened to it, and how did members vote? "
             "Read one bill or resolution of the U.S. Congress through LegiScan: its sponsors, "
@@ -2364,13 +2393,15 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
     @tool(
         name="get_bill_text",
         opt_in=True,
+        local_only=True,
         description=(
             "What does a bill say? Read the newest text version of one bill or resolution of "
             "Congress or a state legislature through LegiScan, as plain text, with the "
-            "version's type and date and a link to the official document. Long texts are cut "
-            "and say so; a document that cannot be read as text comes with its links and the "
-            "reason. Runs with the user's own LegiScan API key. Same response shape and rules "
-            "as query_dataset."
+            "version's type and date, the bill's title and description, and a link to the "
+            "official document. Long texts are cut and say so; a document that cannot be read "
+            "as text comes with its links and the reason. Give session to read a special "
+            "session's bill. Runs with the user's own LegiScan API key. Same response shape "
+            "and rules as query_dataset."
         ),
     )
     async def get_bill_text(
@@ -2388,7 +2419,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             str,
             Field(
                 description=(
-                    "The bill number, such as AB 1 in California, or H.R. 1 or S. 5 for Congress."
+                    "The bill number, such as AB 1 in California, HJR A in Michigan, or H.R. 1 "
+                    "or S. 5 for Congress."
                 ),
                 min_length=1,
                 max_length=LEGISCAN_MAX_BILL,
@@ -2397,8 +2429,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
         ctx: Context[AppState],
         year: Annotated[int | None, LEGISCAN_YEAR_FIELD] = None,
+        session: Annotated[str | None, LEGISCAN_SESSION_FIELD] = None,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
-        arguments = {"state": state, "bill": bill, "year": year}
+        arguments = {"state": state, "bill": bill, "year": year, "session": session}
         return await run_lookup(
             ctx,
             action="get_bill_text",

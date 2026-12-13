@@ -6,7 +6,8 @@ snapshots under ~/.opencivicquery/snapshots, and reads SF.gov live from this com
 MuckRock tools sign in with the newsroom's own account, which Claude Desktop passes from the
 extension's settings as OPENCIVICQUERY_MUCKROCK_USERNAME and OPENCIVICQUERY_MUCKROCK_PASSWORD.
 The LegiScan tools are offered only when the user has entered their own LegiScan API key,
-which Claude Desktop passes as OPENCIVICQUERY_LEGISCAN_API_KEY.
+which Claude Desktop passes as OPENCIVICQUERY_LEGISCAN_API_KEY, in the form of a LegiScan
+key.
 """
 
 import os
@@ -22,10 +23,14 @@ LEGISCAN_TOOLS = "search_congress_bills,get_congress_bill,get_bill_text"
 
 
 def offered_tools(environ: dict[str, str]) -> str:
-    """The tools to offer: the LegiScan ones too when a key was entered. Claude Desktop passes
-    an empty setting as an empty value or as its unfilled ${user_config...} placeholder."""
-    key = environ.get("OPENCIVICQUERY_LEGISCAN_API_KEY", "").strip()
-    return f"{TOOLS},{LEGISCAN_TOOLS}" if key and not key.startswith("${") else TOOLS
+    """The tools to offer: the LegiScan ones too when the setting holds a key in LegiScan's
+    form, the same check the tools make before they send a key. Claude Desktop passes an empty
+    setting as an empty value or as its unfilled ${user_config...} placeholder, and neither
+    has that form."""
+    from opencivicquery.sources.legiscan import usable_key
+
+    key = environ.get("OPENCIVICQUERY_LEGISCAN_API_KEY", "")
+    return f"{TOOLS},{LEGISCAN_TOOLS}" if usable_key(key) else TOOLS
 
 
 if __name__ == "__main__":

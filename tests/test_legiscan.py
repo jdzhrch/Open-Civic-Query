@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import json
 import logging
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -37,10 +38,16 @@ from opencivicquery.sources.legiscan import (
 )
 
 KEY = "TestKey4c1d2e3f4a5b6c7d8e9f0a1b2"
-TODAY = date(2026, 12, 13)
 US_SESSION = 9001
 CA_SESSION = 9201
 IN_SESSION = 9301
+# Each legislature's own host, from the table Open States' tools use.
+OFFICIAL_HOSTS = {
+    "CA": "leginfo.legislature.ca.gov",
+    "IN": "iga.in.gov",
+    "TX": "capitol.texas.gov",
+    "MI": "legislature.mi.gov",
+}
 
 
 def pdf(pages: list[str | None]) -> bytes:
@@ -215,7 +222,7 @@ def state_bill(state: str, session_id: int, bill_id: int, number: str, **changes
         "title": f"Example {state} bill",
         "description": "Invented for tests.",
         "url": f"https://legiscan.com/{state}/bill/{number}/2025",
-        "state_link": f"https://legislature.example.gov/{state}/{number}",
+        "state_link": f"https://{OFFICIAL_HOSTS[state]}/bills/{number}",
         "status": 1,
         "status_date": "2025-02-01",
         "body": "A",
@@ -227,7 +234,7 @@ def state_bill(state: str, session_id: int, bill_id: int, number: str, **changes
             {
                 **text_entry(bill_id * 10, "2025-02-01", "Introduced", 1, "application/pdf", 900),
                 "url": f"https://legiscan.com/{state}/text/{number}/id/{bill_id * 10}",
-                "state_link": f"https://legislature.example.gov/{state}/{number}.pdf",
+                "state_link": f"https://{OFFICIAL_HOSTS[state]}/bills/{number}.pdf",
             }
         ],
     }
@@ -273,12 +280,34 @@ class FakeLegiScan:
             6000002: [(201, 1, "Yea"), (202, 1, "Yea"), (999, 2, "Nay")],
         }
         self.overrides: dict[str, Callable[[httpx.Request], httpx.Response]] = {}
+        self.sessions: dict[str, list[dict[str, Any]]] = {
+            "US": [
+                session(US_SESSION, 2025, 2026, "119th Congress"),
+                session(8001, 2023, 2024, "118th Congress", prior=1),
+                session(9101, 2027, 2028, "120th Congress", prefile=1),
+            ],
+            "CA": [
+                session(CA_SESSION, 2025, 2026, "2025-2026 Regular Session"),
+                session(9202, 2025, 2025, "2025 First Extraordinary Session", special=1),
+            ],
+            "IN": [session(IN_SESSION, 2025, 2025, "2025 Regular Session")],
+        }
+        self.numbers: dict[int, list[tuple[int, str]]] = {
+            US_SESSION: [(7000001, "HB1"), (7000002, "HR1"), (7000003, "SB5")],
+            8001: [(6900001, "HB1")],
+            CA_SESSION: [(7100001, "AB1"), (7100002, "SB79")],
+            IN_SESSION: [(7200001, "SB0544")],
+        }
 
     @staticmethod
-    def document(doc_id: int, mime: str, data: bytes) -> dict[str, Any]:
+    def document(doc_id: int, mime: str, data: bytes, bill_id: int | None = None) -> dict:
+        """A getBillText record. Every invented doc_id here is its bill's id followed by one
+        digit, or a document of H.R. 1 when it starts with 5."""
+        if bill_id is None:
+            bill_id = 7000001 if str(doc_id).startswith("5") else doc_id // 10
         return {
             "doc_id": doc_id,
-            "bill_id": 0,
+            "bill_id": bill_id,
             "date": "2025-07-04",
             "type": "Enrolled",
             "type_id": 5,
@@ -301,27 +330,10 @@ class FakeLegiScan:
             return self.overrides[op](request)
         ident = int(request.url.params.get("id", "0"))
         if op == "getSessionList":
-            state = request.url.params["state"]
-            sessions = {
-                "US": [
-                    session(US_SESSION, 2025, 2026, "119th Congress"),
-                    session(8001, 2023, 2024, "118th Congress", prior=1),
-                    session(9101, 2027, 2028, "120th Congress", prefile=1),
-                ],
-                "CA": [
-                    session(CA_SESSION, 2025, 2026, "2025-2026 Regular Session"),
-                    session(9202, 2025, 2025, "2025 First Extraordinary Session", special=1),
-                ],
-                "IN": [session(IN_SESSION, 2025, 2025, "2025 Regular Session")],
-            }[state]
+            sessions = self.sessions[request.url.params["state"]]
             return httpx.Response(200, json={"status": "OK", "sessions": sessions})
         if op == "getMasterListRaw":
-            numbers = {
-                US_SESSION: [(7000001, "HB1"), (7000002, "HR1"), (7000003, "SB5")],
-                8001: [(6900001, "HB1")],
-                CA_SESSION: [(7100001, "AB1"), (7100002, "SB79")],
-                IN_SESSION: [(7200001, "SB0544")],
-            }[ident]
+            numbers = self.numbers[ident]
             listing: dict[str, Any] = {"session": {"session_id": ident}}
             for index, (bill_id, number) in enumerate(numbers):
                 listing[str(index)] = {
@@ -395,7 +407,6 @@ def make(fake: FakeLegiScan, clock: Clock | None = None, key: str | None = KEY) 
         api_key=key,
         client=httpx.AsyncClient(transport=httpx.MockTransport(fake)),
         clock=clock or Clock(),
-        today=lambda: TODAY,
     )
 
 
@@ -475,7 +486,7 @@ async def test_a_congress_bill_carries_sponsors_votes_members_and_attribution() 
     assert "This lookup spent 6 LegiScan queries" in text
     assert f"{MONTHLY_QUERY_LIMIT:,} a month" in text
     assert "1 member vote is not tied" in text
-    assert "newest regular session that has begun" in text
+    assert "newest regular session that LegiScan does not mark as prefiling" in text
     assert ATTRIBUTION in found.rules[-1] and LICENSE_URL in found.rules[-1]
     assert KEY not in everything(found)
 
@@ -675,7 +686,7 @@ async def test_an_unreadable_document_comes_with_links_and_the_reason(
 
     row = found.result.rows[0]
     assert row["text"] is None and reason in row["text_unread_reason"]
-    assert row["official_url"] == "https://legislature.example.gov/CA/AB1.pdf"
+    assert row["official_url"] == "https://leginfo.legislature.ca.gov/bills/AB1.pdf"
     assert found.result.completeness == Completeness.TRUNCATED
     assert found.rules[0] == legiscan_module.NO_TEXT_RULE
     assert any(w.startswith("This answer holds no bill text:") for w in found.warnings)
@@ -850,7 +861,6 @@ async def test_a_network_failure_carries_neither_the_key_nor_the_http_error() ->
     [
         ({"doc": "not base64 at all!"}, "sent the document damaged"),
         ({"doc": None}, "answered without the document"),
-        ({"doc_id": 1}, "answered with another document"),
     ],
 )
 @pytest.mark.asyncio
@@ -865,7 +875,7 @@ async def test_a_damaged_answer_for_a_document_comes_with_links_and_the_reason(
 
     row = found.result.rows[0]
     assert row["text"] is None and reason in row["text_unread_reason"]
-    assert row["official_url"] == "https://legislature.example.gov/CA/AB1.pdf"
+    assert row["official_url"] == "https://leginfo.legislature.ca.gov/bills/AB1.pdf"
     assert found.result.completeness == Completeness.TRUNCATED
     await legiscan.close()
 
@@ -1023,7 +1033,7 @@ async def test_the_tools_keep_the_key_out_of_answers_snapshots_audits_and_logs(
     monkeypatch.setattr(
         mcp_server,
         "LegiScan",
-        lambda **kwargs: LegiScan(client=api_client, today=lambda: TODAY, **kwargs),
+        lambda **kwargs: LegiScan(client=api_client, **kwargs),
     )
     audit_name = f"test-legiscan-audit-{tmp_path.name}"
     monkeypatch.setattr(
@@ -1033,6 +1043,7 @@ async def test_the_tools_keep_the_key_out_of_answers_snapshots_audits_and_logs(
         config_path=write_deployment(),
         snapshot_backend="local",
         snapshot_path=tmp_path / "snapshots",
+        transport="stdio",
         tools=("search_congress_bills", "get_congress_bill", "get_bill_text", "get_snapshot"),
         legiscan_api_key=KEY,
     )
@@ -1076,3 +1087,417 @@ async def test_the_tools_keep_the_key_out_of_answers_snapshots_audits_and_logs(
         "get_congress_bill",
     ]
     assert all(request.url.params["key"] == KEY for request in fake.sent)
+
+
+def percent(text: str) -> str:
+    return "".join(f"%{ord(c):02X}" for c in text)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"Unknown key {percent(KEY)}",
+        f"Unknown key {percent(KEY).lower()}",
+        f"Unknown key {percent(KEY.upper())}",
+        f"Unknown key {quote(percent(KEY))}",
+        f"Unknown key {KEY[:5]}{percent(KEY[5:])}",
+        "Unknown key " + "".join(f"&#{ord(c)};" for c in KEY),
+        "Unknown key " + "".join(f"&#x{ord(c):x};" for c in KEY.lower()),
+        f"Unknown key {KEY.encode().hex()}",
+        f"Unknown key {base64.b64encode(KEY.encode()).decode()}",
+        f"Unknown key {base64.urlsafe_b64encode(b'key=' + KEY.upper().encode()).decode()}",
+        "x" * 290 + f" {percent(KEY)}",
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_refusal_that_holds_the_key_in_an_encoded_form_is_withheld(message: str) -> None:
+    fake = FakeLegiScan()
+    refusal = {"status": "ERROR", "alert": {"message": message}}
+    fake.overrides["getSessionList"] = lambda request: httpx.Response(200, json=refusal)
+    legiscan = make(fake)
+
+    with pytest.raises(SourceQueryError) as caught:
+        await run(legiscan.get_bill_text(state="CA", bill="AB 1"))
+
+    error = caught.value
+    assert error.code == "QUERY_REJECTED"
+    assert legiscan_module.WITHHELD_MESSAGE in error.public_message
+    text = str(error) + json.dumps(error.tool_error()) + repr(error)
+    for form in legiscan_module._decodings(text):
+        assert KEY.lower() not in form.lower()
+    await legiscan.close()
+
+
+@pytest.mark.parametrize(
+    "change", [{"bill_number": "HB2"}, {"state": "CA"}, {"session_id": 8001}, {"bill_id": 1}]
+)
+@pytest.mark.asyncio
+async def test_a_bill_record_of_another_bill_is_an_error_and_is_not_kept(
+    change: dict[str, Any],
+) -> None:
+    fake = FakeLegiScan()
+    fake.bills[7000001] = us_bill(**change)
+    legiscan = make(fake)
+
+    with pytest.raises(SourceQueryError) as caught:
+        await run(legiscan.get_congress_bill(bill="H.R. 1"))
+    assert caught.value.code == "SOURCE_ERROR"
+    fake.bills[7000001] = us_bill()
+    found = await run(legiscan.get_congress_bill(bill="H.R. 1"))
+
+    assert found.result.rows[0]["number"] == "H.R. 1"
+    assert fake.ops().count("getBill") == 2
+    await legiscan.close()
+
+
+@pytest.mark.parametrize("change", [{"bill_id": 7000002}, {"bill_id": None}, {"doc_id": 1}])
+@pytest.mark.asyncio
+async def test_a_document_of_another_bill_is_an_error_and_is_not_kept(
+    change: dict[str, Any],
+) -> None:
+    fake = FakeLegiScan()
+    good = fake.documents[5000002]
+    fake.documents[5000002] = {**good, **change}
+    legiscan = make(fake)
+
+    with pytest.raises(SourceQueryError) as caught:
+        await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+    assert caught.value.code == "SOURCE_ERROR"
+    assert "This lookup spent 4 LegiScan queries" in caught.value.public_message
+    fake.documents[5000002] = good
+    found = await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+
+    assert found.result.rows[0]["text"].startswith("SECTION 1.")
+    assert fake.ops().count("getBillText") == 2
+    await legiscan.close()
+
+
+@pytest.mark.asyncio
+async def test_without_a_year_the_newest_regular_session_out_of_prefiling_is_read() -> None:
+    fake = FakeLegiScan()
+    # California's 2027-2028 session opened on 2026-12-07, and LegiScan no longer marks it
+    # prefiling; Texas's 2027 session has not opened, and LegiScan still does.
+    fake.sessions["CA"].append(session(9203, 2027, 2028, "2027-2028 Regular Session"))
+    fake.numbers[9203] = [(7100009, "AB1")]
+    fake.bills[7100009] = state_bill("CA", 9203, 7100009, "AB1")
+    fake.documents[71000090] = fake.document(71000090, "application/pdf", pdf(["New text."]))
+    texas(fake)
+    legiscan = make(fake)
+
+    california = await run(legiscan.get_bill_text(state="CA", bill="AB 1"))
+    lone_star = await run(legiscan.get_bill_text(state="TX", bill="HB 1"))
+    congress = await run(legiscan.get_congress_bill(bill="H.R. 1"))
+
+    assert california.result.rows[0]["legiscan_bill_id"] == 7100009
+    assert california.result.rows[0]["text"] == "New text."
+    assert lone_star.result.rows[0]["legiscan_bill_id"] == 7400001
+    assert congress.result.rows[0]["legiscan_bill_id"] == 7000001
+    await legiscan.close()
+
+
+def texas(fake: FakeLegiScan) -> None:
+    """Texas's 2025 regular session and two special sessions, each with its own HB 1, and
+    its 2027 session, still prefiling. Every id and text is invented."""
+    sessions = [
+        (9401, 2025, "89th Legislature Regular Session", "2025 Regular Session", {}),
+        (9402, 2025, "89th Legislature 1st Special Session", "2025 1st Special Session", {}),
+        (9403, 2025, "89th Legislature 2nd Special Session", "2025 2nd Special Session", {}),
+        (9404, 2027, "90th Legislature Regular Session", "2027 Regular Session", {}),
+    ]
+    flags = {9402: {"special": 1}, 9403: {"special": 1}, 9404: {"prefile": 1}}
+    fake.sessions["TX"] = [
+        {**session(ident, year, year, name, **flags.get(ident, {})), "session_title": title}
+        for ident, year, name, title, _ in sessions
+    ]
+    for session_id in (9401, 9402, 9403):
+        bill_id = 7400001 + session_id - 9401
+        fake.numbers[session_id] = [(bill_id, "HB1")]
+        fake.bills[bill_id] = state_bill("TX", session_id, bill_id, "HB1")
+        fake.documents[bill_id * 10] = fake.document(
+            bill_id * 10, "application/pdf", pdf([f"Texas text of session {session_id}."])
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_year_lists_its_special_sessions_and_session_reads_one() -> None:
+    fake = FakeLegiScan()
+    texas(fake)
+    legiscan = make(fake)
+
+    regular = await run(legiscan.get_bill_text(state="TX", bill="HB 1", year=2025))
+    by_name = await run(
+        legiscan.get_bill_text(state="TX", bill="HB 1", session=" 2025 2nd special  SESSION")
+    )
+    by_state_name = await run(
+        legiscan.get_bill_text(
+            state="TX", bill="HB 1", session="89th Legislature 2nd Special Session"
+        )
+    )
+    by_id = await run(legiscan.get_bill_text(state="TX", bill="HB 1", session="9402", year=2025))
+
+    note = next(w for w in regular.warnings if w.startswith("This answer reads"))
+    assert regular.result.rows[0]["legiscan_bill_id"] == 7400001
+    assert "(session_id 9402)" in note and "(session_id 9403)" in note
+    assert "give its name or session_id as session" in note
+    assert by_name.result.rows[0]["legiscan_bill_id"] == 7400003
+    assert by_state_name.result.rows[0]["legiscan_bill_id"] == 7400003
+    assert by_id.result.rows[0]["text"] == "Texas text of session 9402."
+    assert "the session asked for" in "\n".join(by_id.warnings)
+    with pytest.raises(SourceQueryError) as caught:
+        await run(legiscan.get_bill_text(state="TX", bill="HB 1", session="2025 3rd Special"))
+    assert caught.value.argument == "session"
+    assert "2025 2nd Special Session" in caught.value.public_message
+    assert "(session_id 9403)" in caught.value.public_message
+    with pytest.raises(SourceQueryError) as caught:
+        await run(legiscan.get_bill_text(state="TX", bill="HB 1", session="9402", year=2026))
+    assert caught.value.argument == "year"
+    with pytest.raises(SourceQueryError) as caught:
+        legiscan.get_bill_text(state="TX", bill="HB 1", session="2025‮")
+    assert caught.value.argument == "session"
+    await legiscan.close()
+
+
+def test_a_bill_lettered_alone_has_a_key_of_its_own() -> None:
+    assert validate_bill("HJR A", "MI") == ("HJR A", ("HJRA", -1, ""))
+    assert validate_bill("hjra", "MI")[1] == ("HJRA", -1, "")
+    assert validate_bill("H.J.R. AA", "MI")[1] == ("HJRAA", -1, "")
+    assert validate_bill("HJR 1", "MI")[1] == ("HJR", 1, "")
+    for bad in ("HRES", "SJRA", "HB"):
+        with pytest.raises(SourceQueryError):
+            validate_bill(bad, "US")
+
+
+@pytest.mark.asyncio
+async def test_a_michigan_joint_resolution_lettered_alone_is_read() -> None:
+    fake = FakeLegiScan()
+    fake.sessions["MI"] = [session(9501, 2025, 2026, "2025-2026 Regular Session")]
+    fake.numbers[9501] = [(7500001, "HJRA"), (7500002, "HJRB"), (7500003, "HB4001")]
+    fake.bills[7500001] = state_bill("MI", 9501, 7500001, "HJRA")
+    fake.documents[75000010] = fake.document(
+        75000010, "application/pdf", pdf(["A joint resolution, invented."])
+    )
+    legiscan = make(fake)
+
+    found = await run(legiscan.get_bill_text(state="MI", bill="HJR A", year=2025))
+
+    row = found.result.rows[0]
+    assert row["legiscan_number"] == "HJRA"
+    assert row["text"] == "A joint resolution, invented."
+    with pytest.raises(SourceQueryError) as caught:
+        await run(legiscan.get_bill_text(state="MI", bill="HJR C", year=2025))
+    assert "numbered with HB." in caught.value.public_message
+    await legiscan.close()
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_document_is_read_again_by_the_next_lookup() -> None:
+    fake = FakeLegiScan()
+    good = fake.documents[5000002]
+    fake.documents[5000002] = {**good, "doc": "!"}
+    legiscan = make(fake)
+
+    first = await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+    fake.documents[5000002] = good
+    second = await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+
+    assert "damaged" in first.result.rows[0]["text_unread_reason"]
+    assert second.result.rows[0]["text"].startswith("SECTION 1.")
+    assert fake.ops().count("getBillText") == 2
+    await legiscan.close()
+
+
+@pytest.mark.asyncio
+async def test_a_search_that_does_not_add_up_is_not_kept() -> None:
+    fake = FakeLegiScan()
+    broken = {"status": "OK", "searchresult": {"summary": {"count": 1}}}
+    fake.overrides["getSearch"] = lambda request: httpx.Response(200, json=broken)
+    legiscan = make(fake)
+
+    with pytest.raises(SourceQueryError):
+        await run(legiscan.search_congress_bills(text="recovery"))
+    del fake.overrides["getSearch"]
+    found = await run(legiscan.search_congress_bills(text="recovery"))
+
+    assert found.result.rows
+    assert fake.ops().count("getSearch") == 2
+    await legiscan.close()
+
+
+def test_the_spend_note_says_what_it_cannot_count() -> None:
+    note = legiscan_module._spend_note(2)
+
+    assert note.startswith("This lookup spent 2 LegiScan queries")
+    assert "ran out of time may already have spent queries" in note
+    assert "spends again when this server has dropped that copy" in note
+
+
+@pytest.mark.asyncio
+async def test_a_newer_version_of_the_same_day_wins_over_an_older_one_in_another_format() -> None:
+    fake = FakeLegiScan()
+    fake.bills[7000001]["texts"] = [
+        text_entry(5000011, "2025-07-04", "Introduced", 1, "text/html", 900),
+        text_entry(5000012, "2025-07-04", "Enrolled", 5, "application/pdf", 900),
+    ]
+    fake.documents[5000011] = fake.document(5000011, "text/html", b"<p>Introduced words.</p>")
+    fake.documents[5000012] = fake.document(5000012, "application/pdf", pdf(["Enrolled words."]))
+    legiscan = make(fake)
+
+    found = await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+
+    row = found.result.rows[0]
+    assert row["text_type"] == "Enrolled" and row["text"] == "Enrolled words."
+    assert [r.url.params["id"] for r in fake.sent if r.url.params["op"] == "getBillText"] == [
+        "5000012"
+    ]
+    await legiscan.close()
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        b"<html><body><script>x()</script></body></html>",
+        b"<p>The HTML version of this bill is not available. Please see the PDF version.</p>",
+    ],
+)
+@pytest.mark.asyncio
+async def test_an_unreadable_html_copy_gives_way_to_the_pdf_copy_of_the_same_version(
+    html: bytes,
+) -> None:
+    fake = FakeLegiScan()
+    fake.bills[7000001]["texts"] = [
+        text_entry(5000021, "2025-07-04", "Enrolled", 5, "application/pdf", 900),
+        text_entry(5000022, "2025-07-04", "Enrolled", 5, "text/html", 900),
+    ]
+    fake.documents[5000021] = fake.document(5000021, "application/pdf", pdf(["Enrolled words."]))
+    fake.documents[5000022] = fake.document(5000022, "text/html", html)
+    legiscan = make(fake)
+
+    found = await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+
+    row = found.result.rows[0]
+    assert row["text"] == "Enrolled words." and row["text_mime"] == "application/pdf"
+    assert row["official_url"] == "https://www.congress.gov/example/5000021.pdf"
+    assert [r.url.params["id"] for r in fake.sent if r.url.params["op"] == "getBillText"] == [
+        "5000022",
+        "5000021",
+    ]
+    assert any(w.startswith("This text comes from the PDF copy") for w in found.warnings)
+    assert found.result.completeness == Completeness.COMPLETE
+    await legiscan.close()
+
+
+@pytest.mark.asyncio
+async def test_pdf_pages_without_text_are_named_and_the_text_is_partial() -> None:
+    fake = FakeLegiScan()
+    fake.documents[71000010] = fake.document(
+        71000010, "application/pdf", pdf(["SECTION 1.", None, "SECTION 3.", None, None])
+    )
+    legiscan = make(fake)
+
+    found = await run(legiscan.get_bill_text(state="CA", bill="AB 1"))
+
+    assert found.result.rows[0]["text"] == "SECTION 1.\nSECTION 3."
+    assert found.result.completeness == Completeness.TRUNCATED
+    assert found.warnings[0].startswith("PARTIAL: pages 2, 4-5 of the PDF hold no text")
+    await legiscan.close()
+
+
+SPANISH = "<html><head><meta charset='utf-16'></head><body><p>Artículo 1. Educación.</p></body>"
+POLISH = "<p>Artykuł 1. Edukacja.</p>"
+POLISH_PAGE = (
+    '<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-2">'
+    f"</head><body>{POLISH}</body></html>"
+)
+
+
+@pytest.mark.parametrize(
+    ("data", "mime", "expected"),
+    [
+        (codecs.BOM_UTF16_LE + SPANISH.encode("utf-16-le"), "text/html", "Artículo 1. Educación."),
+        (codecs.BOM_UTF8 + SPANISH.encode(), "text/html", "Artículo 1. Educación."),
+        (SPANISH.encode(), "text/html", "Artículo 1. Educación."),
+        (POLISH.encode("iso-8859-2"), "text/html; charset=ISO-8859-2", "Artykuł 1. Edukacja."),
+        (POLISH_PAGE.encode("iso-8859-2"), "text/html", "Artykuł 1. Edukacja."),
+    ],
+)
+@pytest.mark.asyncio
+async def test_html_text_follows_its_byte_order_mark_and_declared_charset(
+    data: bytes, mime: str, expected: str
+) -> None:
+    fake = FakeLegiScan()
+    fake.documents[5000002] = {**fake.document(5000002, "text/html", data), "mime": mime}
+    legiscan = make(fake)
+
+    found = await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+
+    assert found.result.rows[0]["text"] == expected
+    await legiscan.close()
+
+
+@pytest.mark.asyncio
+async def test_a_document_larger_than_its_listed_size_is_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(legiscan_module, "MAX_DOCUMENT_BYTES", 1_000)
+    fake = FakeLegiScan()
+    fake.bills[7000001]["texts"][1]["text_size"] = 500
+    fake.documents[5000002] = fake.document(
+        5000002, "text/html", b"<p>SECTION 1.</p>" + b" " * 2_000
+    )
+    legiscan = make(fake)
+
+    found = await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+    await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+
+    assert found.result.rows[0]["text"] is None
+    assert "larger than the" in found.result.rows[0]["text_unread_reason"]
+    assert fake.ops().count("getBillText") == 2
+    await legiscan.close()
+
+
+@pytest.mark.asyncio
+async def test_a_link_off_the_legislature_own_hosts_is_not_an_official_link() -> None:
+    fake = FakeLegiScan()
+    fake.bills[7100001]["state_link"] = "https://example.org/news/1"
+    fake.bills[7100001]["texts"][0]["state_link"] = (
+        "https://leginfo.legislature.ca.gov.example.org/AB1.pdf"
+    )
+    fake.bills[7000001]["votes"][0]["state_link"] = "https://example.org/vote/1"
+    legiscan = make(fake)
+
+    california = await run(legiscan.get_bill_text(state="CA", bill="AB 1"))
+    congress = await run(legiscan.get_congress_bill(bill="H.R. 1"))
+
+    row = california.result.rows[0]
+    assert row["official_url"] is None and row["bill_official_url"] is None
+    assert california.result.source_url == row["legiscan_url"]
+    bill = congress.result.rows[0]
+    assert bill["official_url"] == "https://www.congress.gov/bill/119th-congress/house-bill/1"
+    assert bill["votes"][0]["official_url"] == "https://clerk.house.gov/example/6000001"
+    assert bill["votes"][1]["official_url"] is None
+    await legiscan.close()
+
+
+@pytest.mark.asyncio
+async def test_title_and_description_come_side_by_side_with_a_warning() -> None:
+    fake = FakeLegiScan()
+    fake.bills[7000001]["title"] = "Example Subtitle Act of 2025"
+    fake.bills[7000001]["description"] = "To provide for an invented purpose."
+    legiscan = make(fake)
+
+    bill = await run(legiscan.get_congress_bill(bill="H.R. 1"))
+    text = await run(legiscan.get_bill_text(state="US", bill="H.R. 1"))
+
+    assert legiscan_module.TITLE_WARNING in bill.warnings
+    assert legiscan_module.TITLE_WARNING in text.warnings
+    row = text.result.rows[0]
+    assert (row["title"], row["description"]) == (
+        "Example Subtitle Act of 2025",
+        "To provide for an invented purpose.",
+    )
+    fields = list(row)
+    assert fields[fields.index("title") + 1] == "description"
+    fake.bills[7000002]["description"] = fake.bills[7000002]["title"]
+    same = await run(legiscan.get_congress_bill(bill="H.Res. 1"))
+    assert legiscan_module.TITLE_WARNING not in same.warnings
+    await legiscan.close()

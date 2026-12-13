@@ -82,7 +82,10 @@ def test_the_manifest_runs_the_entry_file_with_uv_and_lists_the_sfgov_tools() ->
         ("", False),
         ("   ", False),
         ("${user_config.legiscan_api_key}", False),
+        ("oops", False),
+        ("Abc123-Abc123-Abc123", False),
         ("Abc123Abc123Abc123", True),
+        (" Abc123Abc123Abc123 ", True),
     ],
 )
 def test_the_legiscan_tools_are_offered_only_with_a_key(value: str | None, offered: bool) -> None:

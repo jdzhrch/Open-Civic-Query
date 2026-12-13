@@ -30,7 +30,7 @@ from collections import deque
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 import httpx
 
@@ -274,7 +274,17 @@ _INTERFACE = re.compile(r"(?<![a-z])api(?![a-z])|graphql|webservices|solarapi|\.
 # wslwebservices.leg.wa.gov's .asmx pages, and solarapi. Matched on the lowercased host and
 # path; api counts only apart from other letters, so capitol.texas.gov passes.
 _DATA_FILE = re.compile(r"\.(?:xml|json)$")
+_DATA_PATH = re.compile(r"(?:^|/)(?:json|xml)(?:/|$)")
+# A json or xml path segment serves data, as in Delaware's
+# legis.delaware.gov/json/BillDetail/GetRecentReportsByLegislationId (openstates-scrapers,
+# scrapers/de/bills.py, read 2026-12-13).
 _DIGIT = re.compile(r"[0-9]")
+_LISTING_PARAM = re.compile(
+    r"(?:session|sess|year|yr|term|biennium|page|pg)(?:[_-]?(?:id|no|num|number))?",
+    re.IGNORECASE,
+)
+# A query parameter that picks a session, a year, or a page of results narrows a listing and
+# does not name one record, as in https://alaleg.gov/legislation?session=2026.
 _OPENSTATES_PAGES = frozenset({"openstates.org", "open.pluralpolicy.com"})
 _SPECIAL_NAME = re.compile(r"\b(?:special|called|extraordinary)\b", re.IGNORECASE)
 # checked 2026-12-13: Georgia's sessions carry no classification, and its 2026_ss is named
@@ -398,12 +408,26 @@ def _lead_sponsor_zero_warning(code: str) -> str:
     )
 
 
+# official: openstates-scrapers, scrapers/in/bills.py (read 2026-12-13): Indiana's scraper
+# classifies a bill's authors author and its sponsors in the second chamber sponsor, and marks
+# both primary.
+_LEAD_SPONSOR_NOTES = {
+    "IN": (
+        " In Indiana, Open States classifies the member who carries a bill in the second "
+        "chamber sponsor, so role author leaves out the bills the member carried there. To "
+        "find every bill the member led, search with role any, which also lists the bills the "
+        "member coauthored or cosponsored."
+    ),
+}
+
+
 def _lead_sponsor_warning(code: str) -> str:
     return (
         f"For {STATES[code].place}, role author keeps the bills on which Open States classifies "
         f"the member's sponsorship {lead_sponsor_classification(code)}. Open States takes that "
         f"classification from {STATES[code].own}'s record, so read a bill's sponsors with "
         "get_state_bill before you call the member its lead sponsor."
+        + _LEAD_SPONSOR_NOTES.get(code, "")
     )
 
 
@@ -819,11 +843,22 @@ def _link(value: Any, hosts: frozenset[str] | set[str] | None) -> str | None:
     return value
 
 
-def _on_legislature_host(host: str, state: str) -> bool:
+def on_legislature_host(host: str, state: str) -> bool:
     return any(
         host == domain or host.endswith(f".{domain}")
         for domain in LEGISLATURE_DOMAINS.get(state, ())
     )
+
+
+def _decoded(text: str) -> str:
+    """Decode a text's percent escapes, again until none is left, at most three times, so
+    that an escaped letter such as %61 in %61pi cannot hide a word from the checks."""
+    for _ in range(3):
+        plain = unquote(text)
+        if plain == text:
+            break
+        text = plain
+    return text
 
 
 def _names_a_record(path: str, query: str, fragment: str) -> bool:
@@ -831,11 +866,17 @@ def _names_a_record(path: str, query: str, fragment: str) -> bool:
 
     Such a page names its record by a bill number, a session year, or a record id, and each
     of those holds a digit. A link with no digit in its path, query, or fragment opens a home
-    page or a listing. checked 2026-12-13: Alabama's only bill source was the listing page
+    page or a listing, and so does one whose only digits pick a session, a year, or a page of
+    results in the query. checked 2026-12-13: Alabama's only bill source was the listing page
     https://alaleg.gov/legislation?session=current, and Rhode Island's was the status site's
     home page, https://status.rilegislature.gov/.
     """
-    return _DIGIT.search(path + query + fragment) is not None
+    kept = " ".join(
+        f"{name}={value}"
+        for name, value in parse_qsl(query, keep_blank_values=True)
+        if not _LISTING_PARAM.fullmatch(name.strip())
+    )
+    return _DIGIT.search(path + kept + fragment) is not None
 
 
 # official: docs.openstates.org/api-v2/types: a bill's sources are the URLs Open States used
@@ -857,16 +898,19 @@ def _legislature_page(source: Any, state: str) -> str | None:
         return None
     parts = urlsplit(link)
     host = parts.hostname or ""
-    path = parts.path.lower()
+    # The path is decoded first, since a server reads %61pi as api.
+    path = _decoded(parts.path)
+    lowered = path.lower()
     note = source.get("note")
     if (
-        not _on_legislature_host(host, state)
+        not on_legislature_host(host, state)
         or _INTERFACE.search(host) is not None
-        or _INTERFACE.search(path) is not None
-        or _DATA_FILE.search(path) is not None
+        or _INTERFACE.search(lowered) is not None
+        or _DATA_FILE.search(lowered) is not None
+        or _DATA_PATH.search(lowered) is not None
         or (isinstance(note, str) and _API_NOTE.search(note) is not None)
-        or _SECRET_QUERY.search(parts.query) is not None
-        or not _names_a_record(parts.path, parts.query, parts.fragment)
+        or _SECRET_QUERY.search(_decoded(parts.query)) is not None
+        or not _names_a_record(path, parts.query, _decoded(parts.fragment))
     ):
         return None
     return link
@@ -1085,7 +1129,7 @@ class OpenStates:
         api_key: str | None,
         client: httpx.AsyncClient | None = None,
         clock: Callable[[], float] = time.monotonic,
-        today: Callable[[], date] = lambda: datetime.now(UTC).date(),
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
         bill_text: CaliforniaBillText | None = None,
     ) -> None:
         key = api_key.strip() if api_key else ""
@@ -1101,7 +1145,7 @@ class OpenStates:
         self._http = _KeyedClient(api_key=self._api_key, source_name=SOURCE_NAME, client=client)
         self._bill_text = bill_text or CaliforniaBillText()
         self._clock = clock
-        self._today = today
+        self._now = now
         self._jurisdictions: dict[str, tuple[float, list[dict[str, Any]], str | None]] = {}
         self._sent: deque[float] = deque()
         # One lock per state, so a slow session read for one state never holds up another
@@ -1247,7 +1291,8 @@ class OpenStates:
                 f"Open States lists no {STATES[state].name} session {asked}. Recent sessions: "
                 f"{recent}.",
             )
-        today = self._today().isoformat()
+        # A session has begun once its start date has come where the legislature meets.
+        today = _local_date(self._now(), state).isoformat()
         started = [s for s in sessions if s["start_date"] and s["start_date"] <= today]
         if not started:
             raise _invalid(

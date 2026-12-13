@@ -263,7 +263,12 @@ def test_legiscan_tools_are_offered_only_when_named_even_with_a_key(
         open_settings(local_config_path, tmp_path, legiscan_api_key="Abc123Abc123Abc123")
     )
     chosen = create_server(
-        open_settings(local_config_path, tmp_path, tools=(*sorted(LEGISCAN_TOOLS), "get_snapshot"))
+        open_settings(
+            local_config_path,
+            tmp_path,
+            transport="stdio",
+            tools=(*sorted(LEGISCAN_TOOLS), "get_snapshot"),
+        )
     )
 
     assert not {tool.name for tool in keyed._tool_manager.list_tools()} & LEGISCAN_TOOLS
@@ -279,6 +284,25 @@ def test_legiscan_tools_are_offered_only_when_named_even_with_a_key(
     settings = RuntimeSettings.from_environment()
     assert settings.legiscan_api_key is not None
     assert "Abc123Abc123Abc123" not in repr(settings)
+
+
+@pytest.mark.parametrize("name", sorted(LEGISCAN_TOOLS))
+def test_a_server_on_http_will_not_start_with_a_legiscan_tool_named(
+    name: str, tmp_path: Path
+) -> None:
+    # The public deployment's own file, as the hosted server loads it.
+    public = Path(__file__).resolve().parents[1] / "deployments" / "public.yaml"
+    settings = RuntimeSettings(
+        config_path=public,
+        transport="http",
+        host="0.0.0.0",
+        snapshot_backend="local",
+        snapshot_path=tmp_path,
+        tools=(name, "get_snapshot"),
+        legiscan_api_key="Abc123Abc123Abc123",
+    )
+    with pytest.raises(ConfigurationError, match=name):
+        create_server(settings)
 
 
 def test_the_tools_setting_comes_from_the_environment(

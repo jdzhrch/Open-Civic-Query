@@ -5,7 +5,7 @@ import copy
 import json
 import re
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -75,7 +75,9 @@ def source(route: Route, *, api_key: str | None = KEY, **kwargs: Any) -> OpenSta
             transport=httpx.MockTransport(lambda _: httpx.Response(200, text=TEXT_PAGE))
         )
         kwargs["bill_text"] = CaliforniaBillText(client=text_client, sleep=sleep)
-    return OpenStates(api_key=api_key, client=client, today=lambda: date(2026, 11, 27), **kwargs)
+    # Noon in California.
+    now = lambda: datetime(2026, 11, 27, 20, tzinfo=UTC)  # noqa: E731
+    return OpenStates(api_key=api_key, client=client, now=now, **kwargs)
 
 
 @pytest.mark.asyncio
@@ -517,12 +519,48 @@ async def test_the_default_session_is_the_newest_regular_session_under_way() -> 
     later = OpenStates(
         api_key=KEY,
         client=httpx.AsyncClient(transport=httpx.MockTransport(later_route)),
-        today=lambda: date(2026, 12, 8),
+        now=lambda: datetime(2026, 12, 8, 20, tzinfo=UTC),
     )
     await later.search_bills(state="CA", text="housing").run()
 
     assert requests[-1].url.params["session"] == "20252026"
     assert later_requests[-1].url.params["session"] == "20272028"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("moment", "expected"),
+    [
+        # 7 p.m. on December 6 in Sacramento: the new session has not begun there.
+        (datetime(2026, 12, 7, 3, tzinfo=UTC), "20252026"),
+        # Noon on December 7 in Sacramento.
+        (datetime(2026, 12, 7, 20, tzinfo=UTC), "20272028"),
+    ],
+)
+async def test_a_session_begins_on_its_start_date_where_the_legislature_meets(
+    moment: datetime, expected: str
+) -> None:
+    sessions = copy.deepcopy(JURISDICTION)
+    sessions["legislative_sessions"].append(
+        {
+            "identifier": "20272028",
+            "name": "2027-2028 Regular Session",
+            "classification": "primary",
+            "start_date": "2026-12-07",
+            "end_date": "",
+        }
+    )
+    empty = {"results": [], "pagination": {"page": 1, "max_page": 1, "total_items": 0}}
+    route, requests = site(jurisdiction=sessions, bills=empty)
+    states = OpenStates(
+        api_key=KEY,
+        client=httpx.AsyncClient(transport=httpx.MockTransport(route)),
+        now=lambda: moment,
+    )
+
+    await states.search_bills(state="CA", text="housing").run()
+
+    assert requests[-1].url.params["session"] == expected
 
 
 @pytest.mark.asyncio
@@ -1016,6 +1054,21 @@ def test_a_page_on_the_legislature_own_site_is_its_link(state: str, url: str) ->
         ("RI", {"url": "https://status.rilegislature.gov/"}),
         ("RI", {"url": "https://status.rilegislature.gov"}),
         ("NY", {"url": "https://www.nysenate.gov/legislation/bills"}),
+        # A listing whose only digits pick a session, a year, or a page.
+        ("AL", {"url": "https://alaleg.gov/legislation?session=2026"}),
+        ("AL", {"url": "https://alaleg.gov/legislation?session=2026&page=2"}),
+        ("WA", {"url": "https://app.leg.wa.gov/bills?Year=2025"}),
+        # A data interface hidden behind percent escapes, or under a json path.
+        ("NY", {"url": "https://legislation.nysenate.gov/%61pi/3/bills/2025/S1234"}),
+        ("NY", {"url": "https://legislation.nysenate.gov/%2561pi/3/bills/2025/S1234"}),
+        ("NY", {"url": "https://www.nysenate.gov/legislation/bills/2025/S1?%6Bey=abc"}),
+        (
+            "DE",
+            {
+                "url": "https://legis.delaware.gov/json/BillDetail/"
+                "GetRecentReportsByLegislationId?legislationId=141789"
+            },
+        ),
     ],
 )
 def test_other_pages_are_not_the_legislature_link(state: str, source_entry: Any) -> None:
@@ -1727,6 +1780,8 @@ async def test_role_author_asks_for_each_state_lead_sponsor_classification(
     zero = openstates._lead_sponsor_zero_warning(state)
     assert zero in found.warnings
     assert f"Open States classifies {classification}," in zero
+    # Indiana's second-chamber lead sponsors are classified sponsor, which author leaves out.
+    assert ("second chamber sponsor" in warning and "role any" in warning) is (state == "IN")
 
 
 def test_every_state_in_the_lead_sponsor_table_is_a_state() -> None:

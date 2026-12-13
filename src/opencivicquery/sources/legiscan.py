@@ -9,8 +9,8 @@ LegiScan takes the key only in the query string. It is added to each request at 
 moment and never enters a query, a URL, a row, a warning, or an error that leaves this
 module. The HTTP client's own log line for a request carries the full URL, and the log
 redaction filter that main() installs replaces the key there. The host is fixed; the caller
-supplies only a state's two-letter code, search words, a bill number, and a year, each
-checked before any request.
+supplies only a state's two-letter code, search words, a bill number, a year, and a session,
+each checked before any request.
 
 Every request spends one query of the key's monthly allowance, and LegiScan answers a request
 made sooner than its refresh guidance from its own cache while still counting it. So each
@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import codecs
 import hashlib
 import io
 import json
@@ -33,9 +34,10 @@ import time
 import unicodedata
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime
+from datetime import date
+from html import unescape
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 
 import httpx
 from pydantic import SecretStr
@@ -50,7 +52,7 @@ from opencivicquery.sources.base import (
     SourceResponseTooLarge,
 )
 from opencivicquery.sources.http import FixedHostClient
-from opencivicquery.sources.openstates import STATES
+from opencivicquery.sources.openstates import STATES, on_legislature_host
 from opencivicquery.sources.sfgov import clean_text, html_to_text
 
 LEGISCAN_HOST = "api.legiscan.com"
@@ -103,6 +105,14 @@ MAX_RESPONSE_BYTES = MAX_DOCUMENT_BYTES * 4 // 3 + 1024 * 1024
 MAX_TEXT_LENGTH = 200
 MAX_BILL_LENGTH = 24
 MAX_STATE_LENGTH = 30
+MAX_SESSION_LENGTH = 120
+LISTED_SESSIONS = 8
+# Our own bound on the sessions an error lists when a session name matches none.
+PLACEHOLDER_TEXT = 500
+# Our own bound: an HTML copy whose whole text is shorter than this and names PDF is a note
+# that sends the reader to the PDF copy. LegiScan's public page for one Texas bill's HTML text
+# held only such a note (checked 2026-12-13), and a bill's own text that short rarely names
+# a PDF.
 EARLIEST_YEAR = 1990
 LATEST_YEAR = 2100
 
@@ -158,13 +168,23 @@ _NOT_BILL_TEXT = frozenset({7, 8, 12, 13})
 # response: documents about a bill, never a version of its text.
 _HTML_MIME_ID = 1
 _PDF_MIME_ID = 2
+_FORMAT_ORDER = {"html": 0, "pdf": 1}
 _CHAMBERS = {"H": "House", "S": "Senate", "J": "Joint"}
+CONGRESS_DOMAINS = ("congress.gov", "govinfo.gov", "clerk.house.gov", "senate.gov")
+# Congress's own sites for a bill, its text, and its roll calls: Congress.gov, GovInfo, the
+# Clerk of the House, and the Senate. A host matches when it equals an entry or ends with a
+# dot and the entry, as Open States' table of each legislature's hosts does for a state.
 
 # The manual gives no key length. A key shorter than 16 characters could match ordinary
 # text, such as a bill number, and the redaction would then garble answers.
 _API_KEY = re.compile(r"[A-Za-z0-9]{16,128}")
 _STATE_CODE = re.compile(r"[A-Za-z]{2}")
 _NUMBER = re.compile(r"([A-Z]{1,10})0*([0-9]{1,6})([A-Z]{0,2})")
+_LETTERED = re.compile(r"[A-Z]{3,6}")
+# A bill designated by letters alone: Michigan letters its joint resolutions, and LegiScan
+# writes House Joint Resolution A of 2025 as HJRA (legiscan.com/MI/bill/HJRA/2025, checked
+# 2026-12-13). Michigan goes from A to Z, then AA, so six letters cover a prefix of up to
+# four and the letters after it.
 _SQUEEZE = re.compile(r"[\s.\-]")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
@@ -177,6 +197,22 @@ _LIMIT = re.compile(
 _UNSAFE = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})
 _JOINERS = "‌‍"
 _LINK_BREAKERS = frozenset("()[]<>\"'`\\ ")
+_HEX_RUN = re.compile(r"[0-9A-Fa-f]{32,}")
+_BASE64_RUN = re.compile(r"[A-Za-z0-9+/_-]{20,}={0,2}")
+_META_CHARSET = re.compile(
+    rb"<meta[^>]{0,500}?charset\s*=\s*[\"']?\s*([A-Za-z0-9_.:-]{1,40})", re.IGNORECASE
+)
+_PDF_WORD = re.compile(r"\bpdf\b", re.IGNORECASE)
+_BOMS = (
+    (codecs.BOM_UTF8, "utf-8"),
+    (codecs.BOM_UTF16_LE, "utf-16-le"),
+    (codecs.BOM_UTF16_BE, "utf-16-be"),
+)
+# official: the WHATWG Encoding Standard, "decode": a byte order mark names UTF-8, UTF-16LE,
+# or UTF-16BE and wins over any declared encoding. The HTML Standard, "prescan a byte
+# stream", reads a meta charset in the first 1024 bytes, and a meta that names UTF-16 means
+# UTF-8, since a page the prescan can read is not UTF-16.
+WITHHELD_MESSAGE = "[LegiScan's message is withheld because it held the API key in an encoded form]"
 
 SEARCH_FIELDS = (
     "number",
@@ -212,6 +248,7 @@ TEXT_FIELDS = (
     "legiscan_number",
     "session",
     "title",
+    "description",
     "text_type",
     "text_date",
     "text_mime",
@@ -260,6 +297,13 @@ NO_TEXT_RULE = (
     "BILL TEXT UNREAD. Say that this tool could not read the bill's text, give the reason "
     "from the warnings, and link official_url. Do not infer what the bill says from its title."
 )
+TITLE_WARNING = (
+    "title is LegiScan's short title for the bill, and for a long bill it can be the name of "
+    "only one section or title inside it. description holds the bill's own longer title. Give "
+    "the two side by side, and read the text before you say what the bill does."
+)
+# checked 2026-12-13: LegiScan titled one long reconciliation bill of the 119th Congress with
+# the short title of a single subtitle, while its description held the bill's official title.
 
 
 def _place(code: str) -> str:
@@ -309,8 +353,11 @@ def _spend_note(count: int) -> str:
     queries = "query" if count == 1 else "queries"
     return (
         f"This lookup spent {count} LegiScan {queries}; a free Public API key allows "
-        f"{MONTHLY_QUERY_LIMIT:,} a month. A lookup that repeats one within LegiScan's refresh "
-        "times reuses this server's copy of the answer and spends none."
+        f"{MONTHLY_QUERY_LIMIT:,} a month. An earlier lookup that ran out of time may already "
+        "have spent queries for this answer, and this count leaves them out. A lookup that "
+        "repeats one within LegiScan's refresh times usually reuses this server's copy of the "
+        "answer and spends none, and it spends again when this server has dropped that copy "
+        "to make room for newer answers."
     )
 
 
@@ -334,18 +381,31 @@ def validate_state(value: Any) -> str:
     return code
 
 
+def usable_key(value: str | None) -> bool:
+    """Whether a value has the form of a LegiScan API key, so that the tools may send it."""
+    return bool(value) and _API_KEY.fullmatch(value.strip()) is not None
+
+
 def _number_key(text: str) -> tuple[str, int, str] | None:
     """A bill number as letters, number, and suffix, ignoring spaces, dots, hyphens, case, and
-    leading zeros, so that SB 544, sb0544, and S.B. 544 are one number."""
-    match = _NUMBER.fullmatch(_SQUEEZE.sub("", text.upper()))
-    if match is None:
-        return None
-    return match.group(1), int(match.group(2)), match.group(3)
+    leading zeros, so that SB 544, sb0544, and S.B. 544 are one number. A number of letters
+    alone, such as HJR A, keeps its letters together with -1 for the number."""
+    squeezed = _SQUEEZE.sub("", text.upper())
+    match = _NUMBER.fullmatch(squeezed)
+    if match is not None:
+        return match.group(1), int(match.group(2)), match.group(3)
+    if _LETTERED.fullmatch(squeezed):
+        return squeezed, -1, ""
+    return None
 
 
 def validate_bill(value: Any, code: str) -> tuple[str, tuple[str, int, str]]:
     """The bill number as given, tidied, and its key in LegiScan's numbering, or raise."""
-    example = "H.R. 1 or S. 5" if code == CONGRESS else "AB 1 or SB 79 in California"
+    example = (
+        "H.R. 1 or S. 5"
+        if code == CONGRESS
+        else "AB 1 or SB 79 in California, or HJR A in Michigan"
+    )
     if not isinstance(value, str) or len(value) > MAX_BILL_LENGTH:
         raise _invalid("bill", f"Give bill as a bill number, such as {example}.")
     text = " ".join(unicodedata.normalize("NFKC", value).split())
@@ -354,7 +414,7 @@ def validate_bill(value: Any, code: str) -> tuple[str, tuple[str, int, str]]:
         raise _invalid("bill", f"Give bill as a bill number, such as {example}.")
     if code == CONGRESS:
         prefix = _CONGRESS_INPUT.get(key[0])
-        if prefix is None:
+        if prefix is None or key[1] < 0:
             raise _invalid(
                 "bill",
                 "Give a bill of Congress as Congress numbers it: H.R., S., H.Res., S.Res., "
@@ -373,6 +433,28 @@ def validate_year(value: Any) -> int | None:
     if not EARLIEST_YEAR <= value <= LATEST_YEAR:
         raise _invalid("year", f"Give year from {EARLIEST_YEAR} to {LATEST_YEAR}.")
     return value
+
+
+def validate_session(value: Any) -> str | None:
+    """A session's name or session_id as given, tidied, or None, or raise."""
+    if value is None:
+        return None
+    message = (
+        "Give session as a session's name as LegiScan lists it, such as 2025 1st Special "
+        "Session, or as its session_id, as an answer names it."
+    )
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return str(value)
+    if not isinstance(value, str) or len(value) > MAX_SESSION_LENGTH:
+        raise _invalid("session", message)
+    text = " ".join(unicodedata.normalize("NFKC", value).split())
+    if not text or any(unicodedata.category(c) in _UNSAFE for c in text):
+        raise _invalid("session", message)
+    return text
+
+
+def _fold(text: str | None) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text or "").casefold().split())
 
 
 def validate_words(value: Any) -> str:
@@ -469,6 +551,21 @@ def _legiscan_link(value: Any) -> str | None:
     return _link(value, "legiscan.com")
 
 
+def _official_link(value: Any, code: str) -> str | None:
+    """LegiScan's state_link when it is on Congress's sites or the legislature's own hosts,
+    the table Open States' tools use, or None: LegiScan could link a page elsewhere, and only
+    the legislature's own page is the official record."""
+    link = _link(value)
+    if link is None:
+        return None
+    host = urlsplit(link).hostname or ""
+    if code == CONGRESS:
+        official = any(host == d or host.endswith(f".{d}") for d in CONGRESS_DOMAINS)
+    else:
+        official = on_legislature_host(host, code)
+    return link if official else None
+
+
 def _schema_hash(kind: str, fields: tuple[str, ...]) -> str:
     return hashlib.sha256(
         json.dumps({"kind": kind, "fields": list(fields)}, separators=(",", ":")).encode()
@@ -499,8 +596,10 @@ def _fit(text: str, budget: int) -> tuple[str, bool]:
 
 
 def _pdf_text(data: bytes) -> dict[str, Any]:
-    """The text of a PDF up to MAX_TEXT, read page by page until the budget is spent."""
+    """The text of a PDF up to MAX_TEXT, read page by page until the budget is spent, and the
+    numbers of the pages read that hold no text."""
     parts: list[str] = []
+    blank: list[int] = []
     used = 0
     read = 0
     try:
@@ -514,6 +613,8 @@ def _pdf_text(data: bytes) -> dict[str, Any]:
             if piece:
                 used += sum(_weight(c) for c in piece) + (2 if parts else 0)
                 parts.append(piece)
+            else:
+                blank.append(read)
             if used > MAX_TEXT:
                 break
     except Exception:
@@ -524,17 +625,63 @@ def _pdf_text(data: bytes) -> dict[str, Any]:
             "The PDF holds no text that can be extracted; it may be a scan of printed pages."
         )
     text, cut = _fit("\n".join(parts), MAX_TEXT)
-    return {"text": text, "cut": cut, "reason": None, "pages": pages, "pages_read": read}
+    return {
+        "text": text,
+        "cut": cut,
+        "reason": None,
+        "pages": pages,
+        "pages_read": read,
+        "blank_pages": blank,
+    }
 
 
-def _html_text(data: bytes) -> dict[str, Any]:
+def _encoding(name: str | None) -> str | None:
+    """Python's name for a character encoding, or None for an unknown one."""
     try:
-        html = data.decode("utf-8")
+        return codecs.lookup(name).name if name else None
+    except LookupError:
+        return None
+
+
+def _charset(mime: Any) -> str | None:
+    """The charset parameter of a MIME type such as text/html; charset=utf-8, or None."""
+    if not isinstance(mime, str):
+        return None
+    for parameter in mime.split(";")[1:]:
+        name, _, value = parameter.partition("=")
+        if name.strip().lower() == "charset":
+            return value.strip().strip("\"'") or None
+    return None
+
+
+def _decode_html(data: bytes, mime: Any) -> str:
+    """An HTML document's characters, by its byte order mark, then the charset its MIME type
+    names, then a meta charset, then UTF-8, with Windows-1252 last."""
+    for mark, name in _BOMS:
+        if data.startswith(mark):
+            return data[len(mark) :].decode(name, errors="replace")
+    declared = _encoding(_charset(mime))
+    if declared is None:
+        meta = _META_CHARSET.search(data[:1024])
+        declared = _encoding(meta.group(1).decode("ascii")) if meta else None
+        if declared is not None and declared.startswith(("utf-16", "utf-32")):
+            declared = "utf-8"
+    if declared is not None:
+        return data.decode(declared, errors="replace")
+    try:
+        return data.decode("utf-8")
     except UnicodeDecodeError:
-        html = data.decode("cp1252", errors="replace")
-    full = html_to_text(html)
+        return data.decode("cp1252", errors="replace")
+
+
+def _html_text(data: bytes, mime: Any = None) -> dict[str, Any]:
+    full = html_to_text(_decode_html(data, mime))
     if not full:
         return _unread("The HTML document holds no text.")
+    if len(full) < PLACEHOLDER_TEXT and _PDF_WORD.search(full):
+        return _unread(
+            "The HTML copy holds only a short note that sends the reader to the PDF copy."
+        )
     text, cut = _fit(full, MAX_TEXT)
     return {"text": text, "cut": cut, "reason": None, "pages": None, "pages_read": None}
 
@@ -544,7 +691,7 @@ def _unread(reason: str) -> dict[str, Any]:
 
 
 def _kind(mime: Any, mime_id: Any) -> str | None:
-    label = mime.strip().lower() if isinstance(mime, str) else ""
+    label = mime.split(";", 1)[0].strip().lower() if isinstance(mime, str) else ""
     number = _int(mime_id)
     if label == "text/html" or (not label and number == _HTML_MIME_ID):
         return "html"
@@ -554,13 +701,44 @@ def _kind(mime: Any, mime_id: Any) -> str | None:
 
 
 def _alert(payload: Any) -> str | None:
-    """LegiScan's own reason for an ERROR, tidied and capped at 300 characters, or None."""
+    """LegiScan's own reason for an ERROR, tidied, or None."""
     if not isinstance(payload, dict):
         return None
     alert = payload.get("alert")
     message = alert.get("message") if isinstance(alert, dict) else alert
-    text = _text(message)
-    return text[:300] if text else None
+    return _text(message)
+
+
+def _decodings(text: str) -> list[str]:
+    """The text and the forms it takes once its reversible encodings are undone. Percent
+    escapes and HTML character references are undone up to three times, and each run of hex
+    digits or of base64 is decoded. A secret that hides in any of these encodings shows in one
+    of the forms."""
+    forms = [text]
+    for _ in range(3):
+        plain = unescape(unquote(forms[-1]))
+        if plain == forms[-1]:
+            break
+        forms.append(plain)
+    decoded: list[str] = []
+    for form in forms:
+        for run in _HEX_RUN.findall(form):
+            for start in (0, 1):
+                piece = run[start:]
+                piece = piece[: len(piece) // 2 * 2]
+                decoded.append(bytes.fromhex(piece).decode("latin-1"))
+        for run in _BASE64_RUN.findall(form):
+            body = run.rstrip("=")
+            for start in range(4):
+                piece = body[start:]
+                piece += "=" * (-len(piece) % 4)
+                for altchars in (b"+/", b"-_"):
+                    try:
+                        data = base64.b64decode(piece, altchars=altchars, validate=True)
+                    except (binascii.Error, ValueError):
+                        continue
+                    decoded.append(data.decode("latin-1"))
+    return forms + decoded
 
 
 def _limit_error(alert: str | None, status: int) -> SourceQueryError:
@@ -604,6 +782,11 @@ def _sessions(payload: dict[str, Any], code: str) -> list[dict[str, Any]]:
                 "special": bool(_int(item.get("special"))),
                 "prefile": bool(_int(item.get("prefile"))),
                 "title": _session_title(item, start, end),
+                "names": {
+                    _fold(_text(item.get("session_title"))),
+                    _fold(_text(item.get("session_name"))),
+                }
+                - {""},
             }
         )
     if not sessions:
@@ -701,7 +884,7 @@ def _history(items: Any) -> list[dict[str, Any]]:
     ]
 
 
-def _text_versions(items: Any) -> list[dict[str, Any]]:
+def _text_versions(items: Any, code: str) -> list[dict[str, Any]]:
     versions = []
     for item in items if isinstance(items, list) else []:
         doc_id = _int(item.get("doc_id")) if isinstance(item, dict) else None
@@ -716,14 +899,14 @@ def _text_versions(items: Any) -> list[dict[str, Any]]:
                 "mime": _text(item.get("mime")),
                 "mime_id": _int(item.get("mime_id")),
                 "size": _int(item.get("text_size")),
-                "official_url": _link(item.get("state_link")),
+                "official_url": _official_link(item.get("state_link"), code),
                 "legiscan_url": _legiscan_link(item.get("url")),
             }
         )
     return versions
 
 
-def _votes(items: Any) -> list[dict[str, Any]]:
+def _votes(items: Any, code: str) -> list[dict[str, Any]]:
     votes = []
     for item in items if isinstance(items, list) else []:
         roll_call_id = _int(item.get("roll_call_id")) if isinstance(item, dict) else None
@@ -742,7 +925,7 @@ def _votes(items: Any) -> list[dict[str, Any]]:
                 "absent": _int(item.get("absent")),
                 "total": _int(item.get("total")),
                 "passed": None if passed is None else bool(passed),
-                "official_url": _link(item.get("state_link")),
+                "official_url": _official_link(item.get("state_link"), code),
                 "legiscan_url": _legiscan_link(item.get("url")),
                 "members": None,
             }
@@ -765,6 +948,111 @@ def _member_plan(votes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         chosen.append(vote)
         used += size
     return chosen
+
+
+def _too_large() -> dict[str, Any]:
+    return _unread(
+        f"LegiScan's copy of the document is larger than the "
+        f"{MAX_DOCUMENT_BYTES // 1024 // 1024} MB this tool reads."
+    )
+
+
+def _session_label(session: dict[str, Any]) -> str:
+    return f"{session['title']} (session_id {session['session_id']})"
+
+
+def _match_session(ordered: list[dict[str, Any]], wanted: str, code: str) -> dict[str, Any]:
+    """The one session a name or session_id names, or raise with sessions to choose from."""
+    if wanted.isascii() and wanted.isdigit():
+        found = [s for s in ordered if s["session_id"] == int(wanted)]
+    else:
+        folded = _fold(wanted)
+        found = [s for s in ordered if folded == _fold(s["title"]) or folded in s["names"]]
+    if len(found) == 1:
+        return found[0]
+    listed = "; ".join(_session_label(s) for s in (found or ordered)[:LISTED_SESSIONS])
+    if found:
+        message = (
+            f"More than one session of {_place(code)} goes by {wanted}: {listed}. Give the "
+            "session_id of the one to read."
+        )
+    else:
+        message = (
+            f"LegiScan lists no session of {_place(code)} named {wanted}. Its newest sessions "
+            f"are {listed}. Give one of these names or session_ids."
+        )
+    raise _invalid("session", message)
+
+
+def _check_bill(
+    record: Any, bill_id: int, code: str, session_id: int, key: tuple[str, int, str]
+) -> None:
+    """Raise unless a bill's record is the bill a master list named: the same id, state,
+    session, and number."""
+    if not isinstance(record, dict) or _int(record.get("bill_id")) != bill_id:
+        raise SourceError(f"The {SOURCE_NAME} returned a different bill")
+    state = record.get("state")
+    if (
+        not isinstance(state, str)
+        or state.upper() != code
+        or _int(record.get("session_id")) != session_id
+    ):
+        raise SourceError(f"The {SOURCE_NAME} returned a bill of another session")
+    number = _text(record.get("bill_number"))
+    if number is None or _number_key(number) != key:
+        raise SourceError(f"The {SOURCE_NAME} returned a bill with another number")
+
+
+def _newest_copies(versions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The copies of a bill's newest text version, in the order to read them.
+
+    The newest version is the entry with the latest date and, among entries of one date, the
+    highest doc_id, since LegiScan numbers each document as it adds it. So when LegiScan adds
+    an Enrolled PDF after an Introduced HTML of the same day, the PDF is newer, whatever its
+    format. Its copies
+    are the entries of the same date and type in another format, the newest of each, and they
+    are read HTML first, then PDF, then any other format.
+    """
+    if not versions:
+        return []
+    newest = max(versions, key=lambda v: (v["date"] or "", v["doc_id"]))
+    copies: dict[str, dict[str, Any]] = {}
+    for version in sorted(versions, key=lambda v: v["doc_id"], reverse=True):
+        if (version["date"], version["type_id"], version["type"]) != (
+            newest["date"],
+            newest["type_id"],
+            newest["type"],
+        ):
+            continue
+        form = _kind(version["mime"], version["mime_id"]) or _fold(version["mime"])
+        copies.setdefault(form, version)
+    return sorted(
+        copies.values(),
+        key=lambda v: _FORMAT_ORDER.get(_kind(v["mime"], v["mime_id"]) or "", len(_FORMAT_ORDER)),
+    )
+
+
+def _ranges(numbers: list[int]) -> str:
+    """Page numbers written as runs, such as 2, 5-7."""
+    runs: list[list[int]] = []
+    for number in numbers:
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
+def _copy_label(version: dict[str, Any]) -> str:
+    kind = _kind(version["mime"], version["mime_id"])
+    return kind.upper() if kind else (version["mime"] or "unnamed format")
+
+
+def _title_warnings(row: dict[str, Any]) -> list[str]:
+    title, description = row["title"], row["description"]
+    if title and description and _fold(title) != _fold(description):
+        return [TITLE_WARNING]
+    return []
 
 
 class _Cache:
@@ -800,6 +1088,15 @@ class _Spend:
         self.count = 0
 
 
+class _NotKept(Exception):  # noqa: N818
+    """A document answer to give once and keep out of the cache: one this tool could not read,
+    which a later lookup may read after LegiScan sends it whole."""
+
+    def __init__(self, result: dict[str, Any]) -> None:
+        super().__init__(result["reason"])
+        self.result = result
+
+
 class LegiScan:
     """Read Congress's bills and votes, and any legislature's bill text, through LegiScan."""
 
@@ -811,18 +1108,16 @@ class LegiScan:
         api_key: str | None,
         client: httpx.AsyncClient | None = None,
         clock: Callable[[], float] = time.monotonic,
-        today: Callable[[], date] = lambda: datetime.now(UTC).date(),
     ) -> None:
         key = api_key.strip() if api_key else ""
         self._api_key = SecretStr(key) if key else None
         # A key of other characters is never sent: it could reach a log or an error in a
         # form the redaction does not recognize.
-        self._key_usable = bool(_API_KEY.fullmatch(key))
+        self._key_usable = usable_key(key)
         self._http = FixedHostClient(
             source_name=SOURCE_NAME, client=client, max_response_bytes=MAX_RESPONSE_BYTES
         )
         self._clock = clock
-        self._today = today
         self._session_lists = _Cache(SESSION_LIST_ENTRIES, SESSION_LIST_SECONDS)
         self._masters = _Cache(MASTER_LIST_ENTRIES, MASTER_LIST_SECONDS)
         self._searches = _Cache(SEARCH_ENTRIES, SEARCH_SECONDS)
@@ -840,6 +1135,16 @@ class LegiScan:
         if self._key_pattern is None:
             return text
         return self._key_pattern.sub("[redacted]", text)
+
+    def _scrub_error(self, text: str) -> str:
+        """An error's text without the key in any letter case, or a notice in its place when
+        the key shows in it once its percent escapes, HTML character references, hex, or
+        base64 are undone."""
+        text = self._scrub(text)
+        secret = self._secret().lower()
+        if secret and any(secret in form.lower() for form in _decodings(text[:20_000])):
+            return WITHHELD_MESSAGE
+        return text
 
     def _secret(self) -> str:
         return self._api_key.get_secret_value() if self._api_key is not None else ""
@@ -881,13 +1186,13 @@ class LegiScan:
             )
         except SourceQueryError as exc:
             failure = SourceQueryError(
-                self._scrub(str(exc)),
+                self._scrub_error(str(exc)),
                 code=exc.code,
                 http_status=exc.http_status,
-                public_message=self._scrub(exc.public_message),
+                public_message=self._scrub_error(exc.public_message),
             )
         except SourceError as exc:
-            failure = type(exc)(self._scrub(str(exc)))
+            failure = type(exc)(self._scrub_error(str(exc)))
             if isinstance(exc, SourceResponseTooLarge):
                 # LegiScan answered, so the query was spent.
                 spend.count += 1
@@ -902,6 +1207,9 @@ class LegiScan:
             payload = None
         payload = self._redact(payload)
         alert = _alert(payload)
+        # The whole alert is checked before the cut, so the cut never leaves part of an
+        # encoded key.
+        alert = self._scrub_error(alert)[:300] if alert else None
         # The manual documents no form for a refusal over the monthly limit, so a refusal that
         # speaks of a query or key limit, a quota, or a limit reached is reported as the limit.
         if status == 429 or (alert is not None and _LIMIT.search(alert)):
@@ -980,15 +1288,21 @@ class LegiScan:
 
         return await self._cached(self._masters, session_id, fetch)
 
-    async def _bill(self, bill_id: int, spend: _Spend) -> dict[str, Any]:
+    async def _bill(
+        self, bill_id: int, code: str, session_id: int, key: tuple[str, int, str], spend: _Spend
+    ) -> dict[str, Any]:
+        """The bill's record, checked against the bill the master list named: its id, state,
+        session, and number. A record that differs is an error and is not kept."""
+
         async def fetch() -> dict[str, Any]:
             payload = await self._call("getBill", [("id", str(bill_id))], spend)
             bill = payload.get("bill")
-            if not isinstance(bill, dict) or _int(bill.get("bill_id")) != bill_id:
-                raise SourceError(f"The {SOURCE_NAME} returned a different bill")
+            _check_bill(bill, bill_id, code, session_id, key)
             return bill
 
-        return await self._cached(self._bills, bill_id, fetch)
+        record = await self._cached(self._bills, bill_id, fetch)
+        _check_bill(record, bill_id, code, session_id, key)
+        return record
 
     async def _roll_call(self, roll_call_id: int, spend: _Spend) -> list[dict[str, Any]]:
         async def fetch() -> list[dict[str, Any]]:
@@ -1010,41 +1324,80 @@ class LegiScan:
 
         return await self._cached(self._people, session_id, fetch)
 
-    async def _document(self, doc_id: int, spend: _Spend) -> dict[str, Any]:
+    async def _document(self, doc_id: int, bill_id: int, spend: _Spend) -> dict[str, Any]:
+        """One text document's text, or why it cannot be read. Only a document whose text was
+        read is kept; one that is damaged, missing, too large, or without text is not, so a
+        later lookup reads it again. A document of another bill is an error."""
+
         async def fetch() -> dict[str, Any]:
             payload = await self._call("getBillText", [("id", str(doc_id))], spend)
             record = payload.get("text")
-            if not isinstance(record, dict) or _int(record.get("doc_id")) != doc_id:
-                return _unread("LegiScan answered with another document.")
+            if (
+                not isinstance(record, dict)
+                or _int(record.get("doc_id")) != doc_id
+                or _int(record.get("bill_id")) != bill_id
+            ):
+                raise SourceError(f"The {SOURCE_NAME} answered with a document of another bill")
             encoded = record.get("doc")
             if not isinstance(encoded, str):
-                return _unread("LegiScan answered without the document.")
+                raise _NotKept(_unread("LegiScan answered without the document."))
             try:
                 data = base64.b64decode("".join(encoded.split()), validate=True)
             except (binascii.Error, ValueError):
-                return _unread("LegiScan sent the document damaged.")
-            kind = _kind(record.get("mime"), record.get("mime_id"))
+                raise _NotKept(_unread("LegiScan sent the document damaged.")) from None
+            if len(data) > MAX_DOCUMENT_BYTES:
+                # The size LegiScan lists for a document can be wrong, so the bytes count.
+                raise _NotKept(_too_large())
+            mime = record.get("mime")
+            kind = _kind(mime, record.get("mime_id"))
             if kind == "pdf":
                 # pypdf is slow on long files, so it runs off the event loop.
-                return await asyncio.to_thread(_pdf_text, data)
-            if kind == "html":
-                return await asyncio.to_thread(_html_text, data)
-            mime = _text(record.get("mime")) or "of another type"
-            return _unread(f"The document is {mime}, and this tool reads only HTML and PDF.")
+                result = await asyncio.to_thread(_pdf_text, data)
+            elif kind == "html":
+                result = await asyncio.to_thread(_html_text, data, mime)
+            else:
+                named = _text(mime) or "of another type"
+                result = _unread(f"The document is {named}, and this tool reads only HTML and PDF.")
+            if result["text"] is None:
+                raise _NotKept(result)
+            return result
 
         try:
             return await self._cached(self._texts, doc_id, fetch)
+        except _NotKept as exc:
+            return exc.result
         except SourceResponseTooLarge:
-            return _unread(
-                f"LegiScan's copy of the document is larger than the "
-                f"{MAX_DOCUMENT_BYTES // 1024 // 1024} MB this tool reads."
-            )
+            return _too_large()
 
     def _pick_session(
-        self, sessions: list[dict[str, Any]], year: int | None, code: str
+        self,
+        sessions: list[dict[str, Any]],
+        year: int | None,
+        code: str,
+        wanted: str | None = None,
+        offer_session: bool = False,
     ) -> tuple[dict[str, Any], str]:
-        """The session a lookup reads, and the sentence that says why."""
+        """The session a lookup reads, and the sentence that says why.
+
+        A session that the caller names, by its name or session_id, comes first. A year reads
+        the regular session that covers it, and names the other sessions of that year with
+        their ids.
+        Without either, the newest regular session that LegiScan does not mark as prefiling:
+        LegiScan's flag says whether a session has opened, and a session's first year can
+        come before or after it opens, as California's 2027-2028 session opened in December
+        2026.
+        """
         ordered = sorted(sessions, key=lambda s: (s["year_start"], s["session_id"]), reverse=True)
+        if wanted is not None:
+            chosen = _match_session(ordered, wanted, code)
+            if year is not None and not chosen["year_start"] <= year <= chosen["year_end"]:
+                raise _invalid(
+                    "year",
+                    f"LegiScan's session {chosen['title']} of {_place(code)} runs from "
+                    f"{chosen['year_start']} to {chosen['year_end']}, which does not cover "
+                    f"{year}. Give the session alone.",
+                )
+            return chosen, "the session asked for"
         if year is not None:
             covering = [s for s in ordered if s["year_start"] <= year <= s["year_end"]]
             if not covering:
@@ -1057,25 +1410,24 @@ class LegiScan:
             regular = [s for s in covering if not s["special"]]
             chosen = (regular or covering)[0]
             why = f"the {'regular ' if regular else ''}session that covers {year}"
-            others = [s["title"] for s in covering if s is not chosen]
+            others = [s for s in covering if s is not chosen]
             if others:
-                why += (
-                    f". LegiScan also lists {'; '.join(others)} for {year}, which this tool "
-                    "does not read"
+                listed = "; ".join(_session_label(s) for s in others)
+                why += f". LegiScan also lists {listed} for {year}" + (
+                    ", and the same number can name another bill in each. To read one of them, "
+                    "give its name or session_id as session"
+                    if offer_session
+                    else ", which this tool does not read"
                 )
             return chosen, why
-        this_year = self._today().year
-        begun = [
-            s
-            for s in ordered
-            if s["year_start"] <= this_year and not s["prefile"] and not s["special"]
-        ]
-        if not begun:
+        current = [s for s in ordered if not s["prefile"] and not s["special"]]
+        if not current:
             raise _invalid(
                 "year",
-                f"LegiScan lists no regular session of {_place(code)} as begun, so give year.",
+                f"LegiScan lists no regular session of {_place(code)} past prefiling, so give "
+                "year.",
             )
-        return begun[0], "the newest regular session that has begun"
+        return current[0], "the newest regular session that LegiScan does not mark as prefiling"
 
     async def _find_bill(
         self,
@@ -1084,14 +1436,16 @@ class LegiScan:
         shown: str,
         year: int | None,
         spend: _Spend,
+        wanted: str | None = None,
     ) -> tuple[dict[str, Any], str, dict[str, Any]]:
         """The session, why it was chosen, and the bill's record, or a not-found error."""
         sessions = await self._session_list(code, spend)
-        session, why = self._pick_session(sessions, year, code)
+        offer = code != CONGRESS
+        session, why = self._pick_session(sessions, year, code, wanted, offer)
         index = await self._master(session["session_id"], spend)
         found = index.get(key)
         if found is None:
-            letters = sorted({k[0] for k in index})
+            letters = sorted({k[0] for k in index if k[1] >= 0})
             named = [
                 _CONGRESS_NAMES.get(letter, letter) if code == CONGRESS else letter
                 for letter in letters[:12]
@@ -1105,25 +1459,21 @@ class LegiScan:
                 argument="bill",
                 public_message=(
                     f"LegiScan lists no {_name(code)} bill {shown} in {session['title']}."
-                    f"{listed} Give year to read another session."
+                    f"{listed} Give year{' or session' if offer else ''} to read another "
+                    "session."
                 ),
             )
-        bill_id = found[0]
-        record = await self._bill(bill_id, spend)
-        state = record.get("state")
-        if (
-            not isinstance(state, str)
-            or state.upper() != code
-            or _int(record.get("session_id")) != session["session_id"]
-        ):
-            raise SourceError(f"The {SOURCE_NAME} returned a bill of another session")
+        record = await self._bill(found[0], code, session["session_id"], key, spend)
         return session, why, record
 
-    def _session_note(self, session: dict[str, Any], why: str, code: str) -> str:
+    def _session_note(
+        self, session: dict[str, Any], why: str, code: str, offer_session: bool = False
+    ) -> str:
         return (
             f"This answer reads LegiScan's session {session['title']} of {_place(code)} "
-            f"(session_id {session['session_id']}), {why}. Give year to read another "
-            "session; the same number names a different bill in each session."
+            f"(session_id {session['session_id']}), {why}. Give year"
+            f"{' or session' if offer_session else ''} to read another session; the same "
+            "number names a different bill in each session."
         )
 
     def search_congress_bills(self, *, text: str, year: int | None = None) -> PreparedLookup:
@@ -1139,7 +1489,11 @@ class LegiScan:
             params = [("id", str(session["session_id"])), ("query", words)]
 
             async def fetch() -> dict[str, Any]:
-                return await self._call("getSearch", params, spend)
+                payload = await self._call("getSearch", params, spend)
+                # The search is read once here, so one that does not add up raises and is
+                # not kept.
+                _search_rows(payload)
+                return payload
 
             payload = await self._cached(self._searches, (session["session_id"], words), fetch)
             rows, count = _search_rows(payload)
@@ -1236,7 +1590,7 @@ class LegiScan:
             warnings.append(self._session_note(session, why, CONGRESS))
             if row["official_url"] is None:
                 warnings.append(
-                    "LegiScan gave no link to Congress's page for this bill; link its "
+                    "LegiScan gave no link to Congress's own page for this bill; link its "
                     "legiscan_url, and say so."
                 )
             if not row["votes"]:
@@ -1247,6 +1601,7 @@ class LegiScan:
                     "a member LegiScan lists for this Congress, so name, party, and district "
                     "are null; people_id is LegiScan's id for the member."
                 )
+            warnings += _title_warnings(row)
             warnings += [
                 STATUS_WARNING,
                 VOTE_OPTION_WARNING,
@@ -1281,56 +1636,67 @@ class LegiScan:
 
         return PreparedLookup(host=LEGISCAN_HOST, arguments=arguments, run=_counted(run))
 
-    def get_bill_text(self, *, state: str, bill: str, year: int | None = None) -> PreparedLookup:
+    def get_bill_text(
+        self, *, state: str, bill: str, year: int | None = None, session: str | None = None
+    ) -> PreparedLookup:
         """Validate one read of a bill's newest text without touching the network."""
         self._require_key()
         code = validate_state(state)
         shown, key = validate_bill(bill, code)
         asked = validate_year(year)
-        arguments = {"state": code, "bill": shown, "year": asked}
+        wanted = validate_session(session)
+        arguments = {"state": code, "bill": shown, "year": asked, "session": wanted}
+        offer = code != CONGRESS
 
         async def run(spend: _Spend) -> Lookup:
-            session, why, record = await self._find_bill(code, key, shown, asked, spend)
-            core = _bill_row(record, code, session)
+            chosen, why, record = await self._find_bill(code, key, shown, asked, spend, wanted)
+            core = _bill_row(record, code, chosen)
             versions = [
                 version
-                for version in _text_versions(record.get("texts"))
+                for version in _text_versions(record.get("texts"), code)
                 if version["type_id"] not in _NOT_BILL_TEXT
             ]
-            # Among copies of the newest date, an HTML copy comes first, then a PDF.
-            newest = max(
-                versions,
-                key=lambda v: (
-                    v["date"] or "",
-                    {"html": 2, "pdf": 1}.get(_kind(v["mime"], v["mime_id"]) or "", 0),
-                    v["doc_id"],
-                ),
-                default=None,
-            )
+            copies = _newest_copies(versions)
             calls = [_call_text("getBill", [("id", str(core["legiscan_bill_id"]))])]
             document = None
+            newest = copies[0] if copies else None
+            failed: list[tuple[dict[str, Any], str]] = []
+            # Each copy of the newest version is tried in turn until one reads, so a blank
+            # HTML copy or a note that points to the PDF gives way to the PDF.
+            for copy in copies:
+                if _kind(copy["mime"], copy["mime_id"]) is None:
+                    reason = (
+                        f"The newest text is {copy['mime'] or 'a document of another type'}, and "
+                        "this tool reads only HTML and PDF."
+                    )
+                elif copy["size"] is not None and copy["size"] > MAX_DOCUMENT_BYTES:
+                    reason = (
+                        f"The newest text is a document of {copy['size'] / 1024 / 1024:.0f} MB, "
+                        f"more than the {MAX_DOCUMENT_BYTES // 1024 // 1024} MB this tool reads."
+                    )
+                else:
+                    found = await self._document(copy["doc_id"], core["legiscan_bill_id"], spend)
+                    calls.append(_call_text("getBillText", [("id", str(copy["doc_id"]))]))
+                    if found["text"] is not None:
+                        document, newest = found, copy
+                        break
+                    reason = found["reason"]
+                failed.append((copy, reason))
             if newest is None:
                 reason = "LegiScan lists no text for this bill."
-            elif _kind(newest["mime"], newest["mime_id"]) is None:
-                reason = (
-                    f"The newest text is {newest['mime'] or 'a document of another type'}, and "
-                    "this tool reads only HTML and PDF."
-                )
-            elif newest["size"] is not None and newest["size"] > MAX_DOCUMENT_BYTES:
-                reason = (
-                    f"The newest text is a document of {newest['size'] / 1024 / 1024:.0f} MB, "
-                    f"more than the {MAX_DOCUMENT_BYTES // 1024 // 1024} MB this tool reads."
-                )
+            elif document is not None:
+                reason = None
+            elif len(failed) == 1:
+                reason = failed[0][1]
             else:
-                document = await self._document(newest["doc_id"], spend)
-                calls.append(_call_text("getBillText", [("id", str(newest["doc_id"]))]))
-                reason = document["reason"]
+                reason = " ".join(f"{_copy_label(c)} copy: {r}" for c, r in failed)
             row = {
                 "state": code,
                 "number": core["number"],
                 "legiscan_number": core["legiscan_number"],
                 "session": core["session"],
                 "title": core["title"],
+                "description": core["description"],
                 "text_type": newest["type"] if newest else None,
                 "text_date": newest["date"] if newest else None,
                 "text_mime": newest["mime"] if newest else None,
@@ -1345,6 +1711,7 @@ class LegiScan:
             }
             warnings = []
             unread = newest is not None and row["text"] is None
+            blank = (document or {}).get("blank_pages") or []
             if row["text_cut"] and document is not None:
                 pages = (
                     f", from {document['pages_read']} of the PDF's {document['pages']} pages"
@@ -1356,6 +1723,15 @@ class LegiScan:
                     f"its start, about {MAX_TEXT:,} characters{pages}. Open official_url for "
                     "the rest."
                 )
+            if blank:
+                several = len(blank) > 1
+                warnings.append(
+                    f"PARTIAL: {'pages' if several else 'page'} {_ranges(blank)} of the PDF "
+                    f"{'hold' if several else 'holds'} no text that this tool can extract, as "
+                    f"a scanned page or an image would, so the text here leaves "
+                    f"{'them' if several else 'it'} out. Open official_url to read "
+                    f"{'those pages' if several else 'that page'}."
+                )
             if unread:
                 where = (
                     "Open official_url for the document."
@@ -1363,6 +1739,12 @@ class LegiScan:
                     else "Open legiscan_url for the document."
                 )
                 warnings.append(f"This answer holds no bill text: {reason} {where}")
+            elif document is not None and failed:
+                skipped = "; ".join(f"the {_copy_label(c)} copy: {r}" for c, r in failed)
+                warnings.append(
+                    f"This text comes from the {_copy_label(newest)} copy of the newest "
+                    f"version, since another copy of it could not be read ({skipped})"
+                )
             if newest is None:
                 warnings.append(
                     f"LegiScan lists no text for this bill yet. Check {_own(code)}'s page, "
@@ -1375,25 +1757,27 @@ class LegiScan:
                     f"{newest['date'] or 'with no date'}. A bill's latest text does not by itself "
                     "establish the law now in force."
                 )
+            warnings += _title_warnings(row)
             if row["text"] is not None:
                 warnings.append(TEXT_FORMAT_WARNING)
             if newest is not None and row["official_url"] is None:
                 warnings.append(
-                    f"LegiScan gave no link to {_own(code)}'s copy of this text; link its "
+                    f"LegiScan gave no link to {_own(code)}'s own copy of this text; link its "
                     "legiscan_url, and say so."
                 )
             warnings += [
-                self._session_note(session, why, code),
+                self._session_note(chosen, why, code, offer),
                 _compiler_warning(code),
                 _spend_note(spend.count),
             ]
+            partial = unread or row["text_cut"] or bool(blank)
             result = SourceQueryResult(
                 dataset_id=(
-                    f"legiscan/{code.lower()}/texts/{session['session_id']}/"
+                    f"legiscan/{code.lower()}/texts/{chosen['session_id']}/"
                     f"{core['legiscan_number']}"
                 ),
                 dataset_name=(
-                    f"{_name(code)} {core['number']} ({session['title']}) newest text from "
+                    f"{_name(code)} {core['number']} ({chosen['title']}) newest text from "
                     "LegiScan"
                     + (", unread" if unread else ", none listed" if newest is None else "")
                 ),
@@ -1409,9 +1793,7 @@ class LegiScan:
                 query_url=None,
                 rows=[row],
                 returned_row_count=1,
-                completeness=(
-                    Completeness.TRUNCATED if unread or row["text_cut"] else Completeness.COMPLETE
-                ),
+                completeness=Completeness.TRUNCATED if partial else Completeness.COMPLETE,
                 schema_sha256=_schema_hash("legiscan-text", TEXT_FIELDS),
             )
             return Lookup(
@@ -1545,10 +1927,10 @@ def _bill_row(record: dict[str, Any], code: str, session: dict[str, Any]) -> dic
                 "official_url": version["official_url"],
                 "legiscan_url": version["legiscan_url"],
             }
-            for version in _text_versions(record.get("texts"))
+            for version in _text_versions(record.get("texts"), code)
         ],
-        "votes": _votes(record.get("votes")),
-        "official_url": _link(record.get("state_link")),
+        "votes": _votes(record.get("votes"), code),
+        "official_url": _official_link(record.get("state_link"), code),
         "legiscan_url": _legiscan_link(record.get("url")),
         "legiscan_bill_id": bill_id,
     }
