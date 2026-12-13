@@ -300,6 +300,8 @@ A lookup leaves the queue after 20 seconds if it cannot start.
 
 A public instance runs without login at `https://opencivicquery-1040721507408.us-west1.run.app/mcp`. The plugin connects to it and adds the **Ask Open Data** skill, which teaches the assistant how to turn a reporter's question into a countable one, compare periods, and hand back evidence an editor can check.
 
+For a first try, the [walkthrough](docs/walkthrough.md) connects the public instance to a free Claude account and asks five questions about one San Francisco ordinance. Each step has a screenshot.
+
 ### Claude: the plugin
 
 The plugin has three parts: the skill, a connection to the server, and a connection to [CourtListener](https://www.courtlistener.com/help/mcp/)'s official connector for court records. Claude installs the skill with the plugin, but the OpenCivicQuery connection has to exist as a connector before the plugin can use it. CourtListener's connector is listed in Claude's connector directory; each person signs in to it with a free CourtListener account the first time it is used. CourtListener's terms forbid sharing one account's tokens across users, so the server does not proxy it.
