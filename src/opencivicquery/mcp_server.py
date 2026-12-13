@@ -49,7 +49,7 @@ from opencivicquery.sources.govinfo import MAX_LIMIT as OPINIONS_MAX_LIMIT
 from opencivicquery.sources.govinfo import MAX_TEXT_LENGTH as OPINIONS_MAX_TEXT
 from opencivicquery.sources.legiscan import EARLIEST_YEAR as LEGISCAN_EARLIEST_YEAR
 from opencivicquery.sources.legiscan import LATEST_YEAR as LEGISCAN_LATEST_YEAR
-from opencivicquery.sources.legiscan import LEGISCAN_HOST, LegiScan
+from opencivicquery.sources.legiscan import LEGISCAN_HOST, LegiScan, usable_key
 from opencivicquery.sources.legiscan import MAX_BILL_LENGTH as LEGISCAN_MAX_BILL
 from opencivicquery.sources.legiscan import MAX_SESSION_LENGTH as LEGISCAN_MAX_SESSION
 from opencivicquery.sources.legiscan import MAX_STATE_LENGTH as LEGISCAN_MAX_STATE
@@ -404,12 +404,17 @@ LEGISCAN_YEAR_FIELD = Field(
 LEGISCAN_SESSION_FIELD = Field(
     description=(
         "Optional session, for a year with more than one, such as a special session: its name "
-        "as LegiScan lists it, such as 2025 2nd Special Session, or its session_id. An answer "
-        "for a year lists that year's other sessions with their session_ids."
+        "as LegiScan lists it, such as 2025 2nd Special Session, or its session_id, as a "
+        "number or as text. An answer for a year lists that year's other sessions with their "
+        "session_ids."
     ),
-    min_length=1,
-    max_length=LEGISCAN_MAX_SESSION,
 )
+LegiScanSession = (
+    Annotated[int, Field(strict=True, gt=0)]
+    | Annotated[str, Field(min_length=1, max_length=LEGISCAN_MAX_SESSION)]
+    | None
+)
+"""A session_id comes back in answers as a number, so a caller may pass it back as one."""
 EVENT_GUID_FIELD = Field(
     description=(
         "The meeting's GUID: the EventGuid that find_meetings or a matter's History "
@@ -683,7 +688,16 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         log_level=settings.log_level.upper(),
     )
     offered: list[str] = []
-    has_legiscan_key = bool((_secret(settings.legiscan_api_key) or "").strip())
+    # The same check the LegiScan tools make before they send the key, so a server never
+    # offers a tool that would only answer that its key is unusable.
+    legiscan_key = _secret(settings.legiscan_api_key)
+    has_legiscan_key = usable_key(legiscan_key)
+    malformed_legiscan_key = bool(legiscan_key and legiscan_key.strip()) and not has_legiscan_key
+    if malformed_legiscan_key:
+        logging.getLogger(__name__).warning(
+            "OPENCIVICQUERY_LEGISCAN_API_KEY is not 16 to 128 letters and digits, so the "
+            "server offers no LegiScan tool"
+        )
 
     def tool(
         *,
@@ -706,19 +720,25 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         MuckRock tools need each newsroom's own account, so only the Claude Desktop extension
         offers them, and the hosted server, which offers every tool by default, does not.
 
-        A tool that needs the LegiScan key is offered only where the server has one, and
-        settings.tools still limits it like any other tool: a server without settings.tools
-        offers it once the key is set, and one with settings.tools offers it only when named
-        there. A server that names one in settings.tools but has no key refuses to start,
-        since the instructions list the named tools and a named tool that disappears without
-        a word could pass for a working setup.
+        A tool that needs the LegiScan key is offered only where the server has one in
+        LegiScan's form, by the check the tools make before they send it, and settings.tools
+        still limits it like any other tool: a server without settings.tools offers it once
+        the key is set, and one with settings.tools offers it only when named there. A server
+        that names one in settings.tools but has no key, or a key of another form, refuses to
+        start, since the instructions list the named tools and a named tool that disappears
+        without a word could pass for a working setup.
         """
         offered.append(name)
         if needs_legiscan_key and not has_legiscan_key:
             if name in settings.tools:
+                problem = (
+                    "a key that is not 16 to 128 letters and digits"
+                    if malformed_legiscan_key
+                    else "none"
+                )
                 raise ConfigurationError(
                     f"OPENCIVICQUERY_TOOLS names {name}, which needs a LegiScan API key in "
-                    "OPENCIVICQUERY_LEGISCAN_API_KEY, and the server has none."
+                    f"OPENCIVICQUERY_LEGISCAN_API_KEY, and the server has {problem}."
                 )
             return lambda function: function
         if (settings.tools or opt_in) and name not in settings.tools:
@@ -2432,7 +2452,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
         ctx: Context[AppState],
         year: Annotated[int | None, LEGISCAN_YEAR_FIELD] = None,
-        session: Annotated[str | None, LEGISCAN_SESSION_FIELD] = None,
+        session: Annotated[LegiScanSession, LEGISCAN_SESSION_FIELD] = None,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
         arguments = {"state": state, "bill": bill, "year": year, "session": session}
         return await run_lookup(

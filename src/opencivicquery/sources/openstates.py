@@ -843,11 +843,9 @@ def _link(value: Any, hosts: frozenset[str] | set[str] | None) -> str | None:
     return value
 
 
-def on_legislature_host(host: str, state: str) -> bool:
-    return any(
-        host == domain or host.endswith(f".{domain}")
-        for domain in LEGISLATURE_DOMAINS.get(state, ())
-    )
+def on_domains(host: str, domains: tuple[str, ...]) -> bool:
+    """Whether a host is one of the domains or a name under one of them."""
+    return any(host == domain or host.endswith(f".{domain}") for domain in domains)
 
 
 def _decoded(text: str) -> str:
@@ -883,17 +881,25 @@ def _names_a_record(path: str, query: str, fragment: str) -> bool:
 # in compiling it. checked 2026-11-27: every California bill's sources named a
 # leginfo.legislature.ca.gov page.
 def _legislature_page(source: Any, state: str) -> str | None:
-    """The legislature's own page in one of a record's sources, or None.
-
-    Only a page on the state's legislature hosts counts, and never a data interface there:
-    some states' sources list an interface address before the bill page, such as New York's
-    Open Legislation API and Georgia's, which needs a token (openstates-scrapers,
-    scrapers/ny/bills.py and scrapers/ga/bills.py, read 2026-12-13). A home page or a listing
-    on those hosts does not count either, since it does not open the record's own page.
-    """
+    """The legislature's own page in one of a record's sources, or None."""
     if not isinstance(source, dict):
         return None
-    link = _link(source.get("url"), None)
+    return record_page(source.get("url"), LEGISLATURE_DOMAINS.get(state, ()), source.get("note"))
+
+
+def record_page(value: Any, domains: tuple[str, ...], note: Any = None) -> str | None:
+    """A link that opens one record's own page on the given domains, or None.
+
+    The domains are a legislature's own hosts, from LEGISLATURE_DOMAINS, or Congress's sites.
+    The state bill tools and the LegiScan tools both check their links here. A data interface
+    on those hosts never counts: some states' sources list an interface address before the
+    bill page, such as New York's Open Legislation API and Georgia's, which needs a token
+    (openstates-scrapers, scrapers/ny/bills.py and scrapers/ga/bills.py, read 2026-12-13). A
+    home page or a listing on those hosts does not count either, since it does not open the
+    record's own page. A note that names an API, which Open States gives some sources, rules
+    the link out too.
+    """
+    link = _link(value, None)
     if link is None:
         return None
     parts = urlsplit(link)
@@ -901,9 +907,8 @@ def _legislature_page(source: Any, state: str) -> str | None:
     # The path is decoded first, since a server reads %61pi as api.
     path = _decoded(parts.path)
     lowered = path.lower()
-    note = source.get("note")
     if (
-        not on_legislature_host(host, state)
+        not on_domains(host, domains)
         or _INTERFACE.search(host) is not None
         or _INTERFACE.search(lowered) is not None
         or _DATA_FILE.search(lowered) is not None

@@ -53,7 +53,7 @@ from opencivicquery.sources.base import (
     SourceResponseTooLarge,
 )
 from opencivicquery.sources.http import FixedHostClient
-from opencivicquery.sources.openstates import STATES, on_legislature_host
+from opencivicquery.sources.openstates import LEGISLATURE_DOMAINS, STATES, record_page
 from opencivicquery.sources.sfgov import clean_text, html_to_text
 
 LEGISCAN_HOST = "api.legiscan.com"
@@ -110,10 +110,15 @@ MAX_SESSION_LENGTH = 120
 LISTED_SESSIONS = 8
 # Our own bound on the sessions an error lists when a session name matches none.
 PLACEHOLDER_TEXT = 500
-# Our own bound: an HTML copy whose whole text is shorter than this and names PDF is a note
-# that sends the reader to the PDF copy. LegiScan's public page for one Texas bill's HTML text
-# held only such a note (checked 2026-12-13), and a bill's own text that short rarely names
-# a PDF.
+# Our own bound: an HTML copy whose whole text is shorter than this, says that the copy is not
+# available, and sends the reader to a PDF is a note in place of the text. LegiScan's public
+# page for one Texas bill's HTML text held only such a note (checked 2026-12-13). A text that
+# merely names PDF, as a bill about publishing records can, is the bill's own text.
+MIN_PAGE_LETTERS = 20
+# Our own bound: a PDF page with fewer letters than this counts as a page without text. A page
+# of bill text holds hundreds of letters, while a page number, a running header such as H.B.
+# No. 1, or a stamp such as Page 2 of 5 holds fewer than 20; a scanned page can carry such a
+# line as text while its own words stay in the image.
 EARLIEST_YEAR = 1990
 LATEST_YEAR = 2100
 
@@ -203,7 +208,36 @@ _BASE64_RUN = re.compile(r"[A-Za-z0-9+/_-]{20,}={0,2}")
 _META_CHARSET = re.compile(
     rb"<meta[^>]{0,500}?charset\s*=\s*[\"']?\s*([A-Za-z0-9_.:-]{1,40})", re.IGNORECASE
 )
-_PDF_WORD = re.compile(r"\bpdf\b", re.IGNORECASE)
+_COMMENT = re.compile(rb"<!--(?:>|->|.*?(?:-->|\Z))", re.DOTALL)
+# official: the HTML Standard, "prescan a byte stream", skips a comment up to the first > that
+# two hyphens precede, and those can be the hyphens that open it, as in <!-->.
+_NOT_AVAILABLE = re.compile(
+    r"\bnot\s+(?:currently\s+|yet\s+)?(?:available|provided|supported|displayed|viewable)\b"
+    r"|\bunavailable\b|\bcannot\s+be\s+(?:displayed|shown|viewed)\b|\bno\s+html\b",
+    re.IGNORECASE,
+)
+_TO_PDF = re.compile(
+    r"\b(?:see|view|use|open|read|consult|refer\s+to|download|click)\b[^.]{0,80}?\bpdf\b"
+    r"|\bpdf\s+(?:version|copy|format|file|document|link|is\s+available|available)\b",
+    re.IGNORECASE,
+)
+_PDF_ONLY = re.compile(
+    r"\b(?:only|solely)\s+(?:available\s+)?(?:in|as)\s+(?:an?\s+)?pdf\b"
+    r"|\bavailable\s+only\s+(?:in|as)\s+(?:an?\s+)?pdf\b"
+    r"|\bpdf\s+(?:(?:format|form|version)\s+)?only\b",
+    re.IGNORECASE,
+)
+_BILL_WORDING = re.compile(
+    r"\b(?:section|sec\.)\s*[0-9]|\benact(?:ed|s)?\b|\bresolved\b|\bwhereas\b|\ban\s+act\b",
+    re.IGNORECASE,
+)
+# A bill's own text carries a section number, an enacting clause such as Be it enacted or
+# The people of the State of California do enact, a resolving clause, a whereas clause, or
+# a title that begins An act; a note in place of the text carries none of them.
+_WINDOWS_1252 = frozenset({"iso8859-1", "ascii"})
+# official: the WHATWG Encoding Standard, "Encodings": the labels iso-8859-1, latin1, and
+# us-ascii, among others, name windows-1252, so a page that declares one of them is read as
+# Windows-1252. These are the names Python's codec registry gives those labels.
 _BOMS = (
     (codecs.BOM_UTF8, "utf-8"),
     (codecs.BOM_UTF16_LE, "utf-16-le"),
@@ -553,18 +587,12 @@ def _legiscan_link(value: Any) -> str | None:
 
 
 def _official_link(value: Any, code: str) -> str | None:
-    """LegiScan's state_link when it is on Congress's sites or the legislature's own hosts,
-    the table Open States' tools use, or None: LegiScan could link a page elsewhere, and only
-    the legislature's own page is the official record."""
-    link = _link(value)
-    if link is None:
-        return None
-    host = urlsplit(link).hostname or ""
-    if code == CONGRESS:
-        official = any(host == d or host.endswith(f".{d}") for d in CONGRESS_DOMAINS)
-    else:
-        official = on_legislature_host(host, code)
-    return link if official else None
+    """LegiScan's state_link when it opens the record's own page on Congress's sites or the
+    legislature's own hosts, by the same rule as Open States' links, or None. LegiScan could
+    link a page elsewhere, a listing of a whole session, or a data interface, and only the
+    record's own page on the legislature's hosts is the official record."""
+    domains = CONGRESS_DOMAINS if code == CONGRESS else LEGISLATURE_DOMAINS.get(code, ())
+    return record_page(value, domains)
 
 
 def _schema_hash(kind: str, fields: tuple[str, ...]) -> str:
@@ -598,7 +626,9 @@ def _fit(text: str, budget: int) -> tuple[str, bool]:
 
 def _pdf_text(data: bytes) -> dict[str, Any]:
     """The text of a PDF up to MAX_TEXT, read page by page until the budget is spent, and the
-    numbers of the pages read that hold no text."""
+    numbers of the pages read that hold no text. A page with fewer than MIN_PAGE_LETTERS
+    letters, such as one whose only text is its page number, counts as a page without text,
+    and its few characters stay out of the text."""
     parts: list[str] = []
     blank: list[int] = []
     used = 0
@@ -611,7 +641,7 @@ def _pdf_text(data: bytes) -> dict[str, Any]:
         for page in reader.pages:
             piece = clean_text(page.extract_text())
             read += 1
-            if piece:
+            if piece and sum(c.isalpha() for c in piece) >= MIN_PAGE_LETTERS:
                 used += sum(_weight(c) for c in piece) + (2 if parts else 0)
                 parts.append(piece)
             else:
@@ -623,7 +653,8 @@ def _pdf_text(data: bytes) -> dict[str, Any]:
         return _unread("The PDF could not be read as text.")
     if not parts:
         return _unread(
-            "The PDF holds no text that can be extracted; it may be a scan of printed pages."
+            "The PDF holds no text that can be extracted beyond a page number or a few words "
+            "on a page; it may be a scan of printed pages."
         )
     text, cut = _fit("\n".join(parts), MAX_TEXT)
     return {
@@ -637,11 +668,13 @@ def _pdf_text(data: bytes) -> dict[str, Any]:
 
 
 def _encoding(name: str | None) -> str | None:
-    """Python's name for a character encoding, or None for an unknown one."""
+    """Python's name for a character encoding, with ISO-8859-1 and US-ASCII read as
+    Windows-1252, or None for a name Python does not know."""
     try:
-        return codecs.lookup(name).name if name else None
+        found = codecs.lookup(name).name if name else None
     except LookupError:
         return None
+    return "cp1252" if found in _WINDOWS_1252 else found
 
 
 def _charset(mime: Any) -> str | None:
@@ -655,33 +688,61 @@ def _charset(mime: Any) -> str | None:
     return None
 
 
+def _meta_encoding(data: bytes) -> str | None:
+    """The encoding a meta element names in the first 1024 bytes, outside comments, or None.
+    A meta that names UTF-16 or UTF-32 means UTF-8."""
+    meta = _META_CHARSET.search(_COMMENT.sub(b"", data[:1024]))
+    found = _encoding(meta.group(1).decode("ascii")) if meta else None
+    if found is not None and found.startswith(("utf-16", "utf-32")):
+        return "utf-8"
+    return found
+
+
 def _decode_html(data: bytes, mime: Any) -> str:
     """An HTML document's characters, by its byte order mark, then the charset its MIME type
-    names, then a meta charset, then UTF-8, with Windows-1252 last."""
+    names, then a meta charset, then UTF-8, with Windows-1252 last. A charset name that
+    Python does not know, or whose codec does not turn bytes into text, such as base64, is
+    passed over as if no charset were named."""
     for mark, name in _BOMS:
         if data.startswith(mark):
             return data[len(mark) :].decode(name, errors="replace")
-    declared = _encoding(_charset(mime))
-    if declared is None:
-        meta = _META_CHARSET.search(data[:1024])
-        declared = _encoding(meta.group(1).decode("ascii")) if meta else None
-        if declared is not None and declared.startswith(("utf-16", "utf-32")):
-            declared = "utf-8"
-    if declared is not None:
-        return data.decode(declared, errors="replace")
+    for declared in (_encoding(_charset(mime)), _meta_encoding(data)):
+        if declared is None:
+            continue
+        try:
+            return data.decode(declared, errors="replace")
+        except (LookupError, UnicodeError):
+            # base64 and other codecs of bytes to bytes raise LookupError here, and codecs
+            # such as idna and undefined raise UnicodeError even with errors="replace".
+            continue
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError:
         return data.decode("cp1252", errors="replace")
 
 
+def _placeholder(text: str) -> bool:
+    """Whether an HTML copy's whole text is a short note in place of the bill's text: one that
+    says the copy is not available and sends the reader to a PDF, or says the text comes only
+    as a PDF, without the wording of a bill's own text."""
+    return (
+        len(text) < PLACEHOLDER_TEXT
+        and _BILL_WORDING.search(text) is None
+        and (
+            (_NOT_AVAILABLE.search(text) is not None and _TO_PDF.search(text) is not None)
+            or _PDF_ONLY.search(text) is not None
+        )
+    )
+
+
 def _html_text(data: bytes, mime: Any = None) -> dict[str, Any]:
     full = html_to_text(_decode_html(data, mime))
     if not full:
         return _unread("The HTML document holds no text.")
-    if len(full) < PLACEHOLDER_TEXT and _PDF_WORD.search(full):
+    if _placeholder(full):
         return _unread(
-            "The HTML copy holds only a short note that sends the reader to the PDF copy."
+            "The HTML copy holds only a short note that says it is not available and sends "
+            "the reader to the PDF copy."
         )
     text, cut = _fit(full, MAX_TEXT)
     return {"text": text, "cut": cut, "reason": None, "pages": None, "pages_read": None}
@@ -1091,7 +1152,7 @@ class _Spend:
 
 class _NotKept(Exception):  # noqa: N818
     """A document answer to give once and keep out of the cache: one this tool could not read,
-    which a later lookup may read after LegiScan sends it whole."""
+    or read only in part, which a later lookup may read whole after LegiScan sends it whole."""
 
     def __init__(self, result: dict[str, Any]) -> None:
         super().__init__(result["reason"])
@@ -1326,12 +1387,30 @@ class LegiScan:
         return await self._cached(self._people, session_id, fetch)
 
     async def _document(self, doc_id: int, bill_id: int, spend: _Spend) -> dict[str, Any]:
-        """One text document's text, or why it cannot be read. Only a document whose text was
-        read is kept; one that is damaged, missing, too large, or without text is not, so a
-        later lookup reads it again. A document of another bill is an error."""
+        """One text document's text, or why it cannot be read.
+
+        Only a document whose text was read whole is kept, under its doc_id and its bill's id,
+        so a document kept for one bill never answers for another. One that is damaged,
+        missing, too large, or without text, a PDF with pages that hold no text, and an error
+        from LegiScan in place of the document are not kept, so a later lookup reads it again.
+        A document of another bill is an error.
+        """
 
         async def fetch() -> dict[str, Any]:
-            payload = await self._call("getBillText", [("id", str(doc_id))], spend)
+            try:
+                payload = await self._call("getBillText", [("id", str(doc_id))], spend)
+            except SourceQueryError as exc:
+                if exc.code != "QUERY_REJECTED":
+                    # The query limit, a refused key, and a failed connection stop the lookup.
+                    raise
+                # LegiScan answered with status ERROR, such as Document not found, so another
+                # copy of the version may still be read.
+                raise _NotKept(
+                    _unread(
+                        "LegiScan answered with an error in place of the document. "
+                        f"{exc.public_message.rstrip('.')}."
+                    )
+                ) from None
             record = payload.get("text")
             if (
                 not isinstance(record, dict)
@@ -1359,12 +1438,12 @@ class LegiScan:
             else:
                 named = _text(mime) or "of another type"
                 result = _unread(f"The document is {named}, and this tool reads only HTML and PDF.")
-            if result["text"] is None:
+            if result["text"] is None or result.get("blank_pages"):
                 raise _NotKept(result)
             return result
 
         try:
-            return await self._cached(self._texts, doc_id, fetch)
+            return await self._cached(self._texts, (doc_id, bill_id), fetch)
         except _NotKept as exc:
             return exc.result
         except SourceResponseTooLarge:
@@ -1377,12 +1456,13 @@ class LegiScan:
         code: str,
         wanted: str | None = None,
         offer_session: bool = False,
-    ) -> tuple[dict[str, Any], str]:
-        """The session a lookup reads, and the sentence that says why.
+    ) -> tuple[dict[str, Any], str, list[dict[str, Any]]]:
+        """The session a lookup reads, the sentence that says why, and the year's other
+        sessions.
 
         A session that the caller names, by its name or session_id, comes first. A year reads
         the regular session that covers it, and names the other sessions of that year with
-        their ids.
+        their ids; they come back as the third value, empty unless a year chose the session.
         Without either, the newest regular session that LegiScan does not mark as prefiling:
         LegiScan's flag says whether a session has opened, and a session's first year can
         come before or after it opens, as California's 2027-2028 session opened in December
@@ -1398,7 +1478,7 @@ class LegiScan:
                     f"{chosen['year_start']} to {chosen['year_end']}, which does not cover "
                     f"{year}. Give the session alone.",
                 )
-            return chosen, "the session asked for"
+            return chosen, "the session asked for", []
         if year is not None:
             covering = [s for s in ordered if s["year_start"] <= year <= s["year_end"]]
             if not covering:
@@ -1420,7 +1500,7 @@ class LegiScan:
                     if offer_session
                     else ", which this tool does not read"
                 )
-            return chosen, why
+            return chosen, why, others
         current = [s for s in ordered if not s["prefile"] and not s["special"]]
         if not current:
             raise _invalid(
@@ -1428,7 +1508,8 @@ class LegiScan:
                 f"LegiScan lists no regular session of {_place(code)} past prefiling, so give "
                 "year.",
             )
-        return current[0], "the newest regular session that LegiScan does not mark as prefiling"
+        why = "the newest regular session that LegiScan does not mark as prefiling"
+        return current[0], why, []
 
     async def _find_bill(
         self,
@@ -1442,7 +1523,7 @@ class LegiScan:
         """The session, why it was chosen, and the bill's record, or a not-found error."""
         sessions = await self._session_list(code, spend)
         offer = code != CONGRESS
-        session, why = self._pick_session(sessions, year, code, wanted, offer)
+        session, why, others = self._pick_session(sessions, year, code, wanted, offer)
         index = await self._master(session["session_id"], spend)
         found = index.get(key)
         if found is None:
@@ -1454,14 +1535,23 @@ class LegiScan:
             listed = (
                 f" Its bills in that session are numbered with {', '.join(named)}." if named else ""
             )
+            if offer and others:
+                # A year read its regular session, and the bill may be one of a special
+                # session of the same year, which the caller can name by its session_id.
+                labels = "; ".join(_session_label(s) for s in others)
+                advice = (
+                    f" LegiScan also lists {labels} for {year}. To look for the bill in one "
+                    "of them, give its name or session_id as session."
+                )
+            else:
+                advice = f" Give year{' or session' if offer else ''} to read another session."
             raise SourceQueryError(
                 f"No {code} bill {shown} in LegiScan session {session['session_id']}",
                 code="NOT_FOUND",
                 argument="bill",
                 public_message=(
                     f"LegiScan lists no {_name(code)} bill {shown} in {session['title']}."
-                    f"{listed} Give year{' or session' if offer else ''} to read another "
-                    "session."
+                    f"{listed}{advice}"
                 ),
             )
         record = await self._bill(found[0], code, session["session_id"], key, spend)
@@ -1486,7 +1576,7 @@ class LegiScan:
 
         async def run(spend: _Spend) -> Lookup:
             sessions = await self._session_list(CONGRESS, spend)
-            session, why = self._pick_session(sessions, asked, CONGRESS)
+            session, why, _ = self._pick_session(sessions, asked, CONGRESS)
             params = [("id", str(session["session_id"])), ("query", words)]
 
             async def fetch() -> dict[str, Any]:
@@ -1728,10 +1818,10 @@ class LegiScan:
                 several = len(blank) > 1
                 warnings.append(
                     f"PARTIAL: {'pages' if several else 'page'} {_ranges(blank)} of the PDF "
-                    f"{'hold' if several else 'holds'} no text that this tool can extract, as "
-                    f"a scanned page or an image would, so the text here leaves "
-                    f"{'them' if several else 'it'} out. Open official_url to read "
-                    f"{'those pages' if several else 'that page'}."
+                    f"{'hold' if several else 'holds'} no text that this tool can extract, or "
+                    "only a page number or a few words, as a scanned page or an image would, "
+                    f"so the text here leaves {'them' if several else 'it'} out. Open "
+                    f"official_url to read {'those pages' if several else 'that page'}."
                 )
             if unread:
                 where = (

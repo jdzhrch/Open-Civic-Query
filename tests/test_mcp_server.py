@@ -18,6 +18,7 @@ from opencivicquery import mcp_server
 from opencivicquery.audit import AuditLogger
 from opencivicquery.config import ConfigurationError, RuntimeSettings
 from opencivicquery.mcp_server import create_server
+from opencivicquery.sources.legiscan import usable_key
 
 OAUTH_ISSUER = "https://opencivicquery.example.org"
 EXPECTED_TOOLS = {
@@ -273,14 +274,34 @@ def listed_names(server) -> set[str]:
     return {tool.name for tool in server._tool_manager.list_tools()}
 
 
-@pytest.mark.parametrize("key", [None, "", "   "])
-def test_a_server_without_a_legiscan_key_offers_no_legiscan_tool(
+@pytest.mark.parametrize(
+    "key", [None, "", "   ", "placeholder", "Abc123-Abc123-Abc123", "A" * 129, "Abc123é" * 3]
+)
+def test_a_server_without_a_usable_legiscan_key_offers_no_legiscan_tool(
     key: str | None, tmp_path: Path
 ) -> None:
     server = create_server(public_settings(tmp_path, legiscan_api_key=key))
 
     assert listed_names(server) == EXPECTED_TOOLS
     assert not listed_names(server) & LEGISCAN_TOOLS
+    assert usable_key(key) is False
+
+
+@pytest.mark.parametrize("name", sorted(LEGISCAN_TOOLS))
+def test_a_server_that_names_a_legiscan_tool_with_a_malformed_key_will_not_start(
+    name: str, local_config_path: Path, tmp_path: Path
+) -> None:
+    settings = open_settings(
+        local_config_path,
+        tmp_path,
+        tools=(name, "get_snapshot"),
+        legiscan_api_key="placeholder",
+    )
+    with pytest.raises(ConfigurationError) as caught:
+        create_server(settings)
+
+    assert "not 16 to 128 letters and digits" in str(caught.value)
+    assert "placeholder" not in str(caught.value)
 
 
 @pytest.mark.asyncio
