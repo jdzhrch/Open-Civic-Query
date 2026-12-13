@@ -250,6 +250,37 @@ def test_muckrock_tools_are_offered_only_when_named(
     assert settings.muckrock_password is None
 
 
+LEGISCAN_TOOLS = {"search_congress_bills", "get_congress_bill", "get_bill_text"}
+
+
+def test_legiscan_tools_are_offered_only_when_named_even_with_a_key(
+    local_config_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The public deployment offers every tool by default; a key alone must not add these.
+    keyed = create_server(
+        open_settings(local_config_path, tmp_path, legiscan_api_key="Abc123Abc123Abc123")
+    )
+    chosen = create_server(
+        open_settings(local_config_path, tmp_path, tools=(*sorted(LEGISCAN_TOOLS), "get_snapshot"))
+    )
+
+    assert not {tool.name for tool in keyed._tool_manager.list_tools()} & LEGISCAN_TOOLS
+    assert {tool.name for tool in chosen._tool_manager.list_tools()} == LEGISCAN_TOOLS | {
+        "get_snapshot"
+    }
+    assert all(name not in keyed.instructions for name in LEGISCAN_TOOLS)
+
+    monkeypatch.setenv("OPENCIVICQUERY_CONFIG_PATH", str(local_config_path))
+    monkeypatch.setenv("OPENCIVICQUERY_LEGISCAN_API_KEY", "${user_config.legiscan_api_key}")
+    assert RuntimeSettings.from_environment().legiscan_api_key is None
+    monkeypatch.setenv("OPENCIVICQUERY_LEGISCAN_API_KEY", "Abc123Abc123Abc123")
+    settings = RuntimeSettings.from_environment()
+    assert settings.legiscan_api_key is not None
+    assert "Abc123Abc123Abc123" not in repr(settings)
+
+
 def test_the_tools_setting_comes_from_the_environment(
     monkeypatch: pytest.MonkeyPatch, local_config_path: Path
 ) -> None:

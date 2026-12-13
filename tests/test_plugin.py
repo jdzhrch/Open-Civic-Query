@@ -124,6 +124,7 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "action_since",
         "legislature_url",
         "openstates_url",
+        "official_url",
         "start_time",
     }
 
@@ -161,6 +162,9 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "search_state_bills",
         "get_state_bill",
         "get_census_data",
+        "search_congress_bills",
+        "get_congress_bill",
+        "get_bill_text",
         "pin_snapshot",
         "get_snapshot",
     }

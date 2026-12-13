@@ -47,6 +47,12 @@ from opencivicquery.sources.govinfo import DEFAULT_LIMIT as OPINIONS_DEFAULT_LIM
 from opencivicquery.sources.govinfo import GOVINFO_HOST, GovInfo
 from opencivicquery.sources.govinfo import MAX_LIMIT as OPINIONS_MAX_LIMIT
 from opencivicquery.sources.govinfo import MAX_TEXT_LENGTH as OPINIONS_MAX_TEXT
+from opencivicquery.sources.legiscan import EARLIEST_YEAR as LEGISCAN_EARLIEST_YEAR
+from opencivicquery.sources.legiscan import LATEST_YEAR as LEGISCAN_LATEST_YEAR
+from opencivicquery.sources.legiscan import LEGISCAN_HOST, LegiScan
+from opencivicquery.sources.legiscan import MAX_BILL_LENGTH as LEGISCAN_MAX_BILL
+from opencivicquery.sources.legiscan import MAX_STATE_LENGTH as LEGISCAN_MAX_STATE
+from opencivicquery.sources.legiscan import MAX_TEXT_LENGTH as LEGISCAN_MAX_TEXT
 from opencivicquery.sources.legistar import LEGISTAR_HOST, Legistar
 from opencivicquery.sources.legistar import MAX_LIMIT as LEGISTAR_MAX_LIMIT
 from opencivicquery.sources.legistar import MAX_TEXT_LENGTH as LEGISTAR_MAX_TEXT
@@ -247,6 +253,7 @@ class AppState:
     muckrock: MuckRock | None = None
     sfgov: SfGov | None = None
     openstates: OpenStates | None = None
+    legiscan: LegiScan | None = None
     """Record sources that answer through OpenCivicQueryService.lookup. The lifespan
     builds and closes them; None only in tests that never call their tools."""
 
@@ -381,6 +388,15 @@ STATE_SESSION_FIELD = Field(
         "of recent ones."
     ),
     max_length=40,
+)
+LEGISCAN_YEAR_FIELD = Field(
+    description=(
+        "Optional year; the tool reads the session that covers it, such as 2025 for the 119th "
+        "Congress. Without it, the newest regular session that has begun. The answer names the "
+        "session it read."
+    ),
+    ge=LEGISCAN_EARLIEST_YEAR,
+    le=LEGISCAN_LATEST_YEAR,
 )
 EVENT_GUID_FIELD = Field(
     description=(
@@ -624,6 +640,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             stack.push_async_callback(state.muckrock.close)
             state.openstates = OpenStates(api_key=_secret(settings.openstates_api_key))
             stack.push_async_callback(state.openstates.close)
+            state.legiscan = LegiScan(api_key=_secret(settings.legiscan_api_key))
+            stack.push_async_callback(state.legiscan.close)
             # The daily copy sits beside the snapshots. Without one, the tools answer live only.
             state.sfgov = SfGov(
                 copy=CopyReader(
@@ -667,8 +685,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         declares itself not read-only and stays behind the client's approval step.
 
         An opt_in tool is offered only when settings.tools names it, never by default: the
-        MuckRock tools need each newsroom's own account, so only the Claude Desktop extension
-        offers them, and the hosted server, which offers every tool by default, does not.
+        MuckRock tools need each newsroom's own account, and the LegiScan tools the user's
+        own key, so only the Claude Desktop extension offers them, and the hosted server,
+        which offers every tool by default, does not.
         """
         offered.append(name)
         if (settings.tools or opt_in) and name not in settings.tools:
@@ -2260,6 +2279,133 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             arguments=arguments,
             host=OPENSTATES_HOST,
             prepare=lambda state_: openstates(state_).get_bill(**arguments),
+        )
+
+    def legiscan(state: AppState) -> LegiScan:
+        if state.legiscan is None:
+            raise RuntimeError("The LegiScan source was not built")
+        return state.legiscan
+
+    @tool(
+        name="search_congress_bills",
+        opt_in=True,
+        description=(
+            "Which bills in Congress deal with a topic? Search the bills and resolutions of the "
+            "U.S. Congress with LegiScan's full text search, in one Congress. Returns LegiScan's "
+            "count of matches and the 50 it ranks most relevant, each with its number as "
+            "Congress writes it, such as H.R. 1, and its latest action. Runs with the user's own "
+            "LegiScan API key. Open a bill with get_congress_bill for its sponsors, actions, and "
+            "votes, or get_bill_text for its text. Same response shape and rules as "
+            "query_dataset."
+        ),
+    )
+    async def search_congress_bills(
+        text: Annotated[
+            str,
+            Field(
+                description="Words to look for, such as broadband grants.",
+                min_length=1,
+                max_length=LEGISCAN_MAX_TEXT,
+            ),
+        ],
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        year: Annotated[int | None, LEGISCAN_YEAR_FIELD] = None,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"text": text, "year": year}
+        return await run_lookup(
+            ctx,
+            action="search_congress_bills",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=LEGISCAN_HOST,
+            prepare=lambda state_: legiscan(state_).search_congress_bills(**arguments),
+        )
+
+    @tool(
+        name="get_congress_bill",
+        opt_in=True,
+        description=(
+            "Who sponsored a bill in Congress, what happened to it, and how did members vote? "
+            "Read one bill or resolution of the U.S. Congress through LegiScan: its sponsors, "
+            "every recorded action, its text versions with links, and each roll call with its "
+            "tally and how each member voted. Runs with the user's own LegiScan API key. It "
+            "reads Congress only; get_bill_text reads the text of a state bill. Same response "
+            "shape and rules as query_dataset."
+        ),
+    )
+    async def get_congress_bill(
+        bill: Annotated[
+            str,
+            Field(
+                description=(
+                    "The number as Congress writes it, such as H.R. 1, S. 5, H.Res. 10, or "
+                    "S.J.Res. 3. HR 1 means the bill H.R. 1; write H.Res. for a House "
+                    "resolution."
+                ),
+                min_length=1,
+                max_length=LEGISCAN_MAX_BILL,
+            ),
+        ],
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        year: Annotated[int | None, LEGISCAN_YEAR_FIELD] = None,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"bill": bill, "year": year}
+        return await run_lookup(
+            ctx,
+            action="get_congress_bill",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=LEGISCAN_HOST,
+            prepare=lambda state_: legiscan(state_).get_congress_bill(**arguments),
+        )
+
+    @tool(
+        name="get_bill_text",
+        opt_in=True,
+        description=(
+            "What does a bill say? Read the newest text version of one bill or resolution of "
+            "Congress or a state legislature through LegiScan, as plain text, with the "
+            "version's type and date and a link to the official document. Long texts are cut "
+            "and say so; a document that cannot be read as text comes with its links and the "
+            "reason. Runs with the user's own LegiScan API key. Same response shape and rules "
+            "as query_dataset."
+        ),
+    )
+    async def get_bill_text(
+        state: Annotated[
+            str,
+            Field(
+                description=(
+                    "US for Congress, or the two-letter postal code of the state, such as CA."
+                ),
+                min_length=1,
+                max_length=LEGISCAN_MAX_STATE,
+            ),
+        ],
+        bill: Annotated[
+            str,
+            Field(
+                description=(
+                    "The bill number, such as AB 1 in California, or H.R. 1 or S. 5 for Congress."
+                ),
+                min_length=1,
+                max_length=LEGISCAN_MAX_BILL,
+            ),
+        ],
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        year: Annotated[int | None, LEGISCAN_YEAR_FIELD] = None,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {"state": state, "bill": bill, "year": year}
+        return await run_lookup(
+            ctx,
+            action="get_bill_text",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=LEGISCAN_HOST,
+            prepare=lambda state_: legiscan(state_).get_bill_text(**arguments),
         )
 
     def census(state: AppState) -> CensusData:

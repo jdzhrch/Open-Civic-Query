@@ -61,6 +61,9 @@ class RuntimeSettings(BaseModel):
     muckrock_password: SecretStr | None = None
     """A newsroom's own MuckRock account, set in the Claude Desktop extension's settings.
     The MuckRock tools are offered only where settings.tools names them."""
+    legiscan_api_key: SecretStr | None = None
+    """The user's own LegiScan API key, set in the Claude Desktop extension's settings. The
+    LegiScan tools are offered only where settings.tools names them."""
     tools: tuple[str, ...] = ()
     """Offer only these tools. Empty offers every tool. The Claude Desktop extension uses it
     to offer the SF.gov tools alone."""
@@ -104,6 +107,7 @@ class RuntimeSettings(BaseModel):
             openstates_api_key=os.getenv("OPENCIVICQUERY_OPENSTATES_API_KEY") or None,
             muckrock_username=_filled(os.getenv("OPENCIVICQUERY_MUCKROCK_USERNAME")),
             muckrock_password=_filled(os.getenv("OPENCIVICQUERY_MUCKROCK_PASSWORD")),
+            legiscan_api_key=_filled(os.getenv("OPENCIVICQUERY_LEGISCAN_API_KEY")),
             tools=csv("OPENCIVICQUERY_TOOLS"),
             legistar_tokens={
                 name.removeprefix(LEGISTAR_TOKEN_PREFIX).lower().replace("_", "-"): value

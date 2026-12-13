@@ -25,6 +25,15 @@ def builder() -> ModuleType:
     return module
 
 
+def entry_module() -> ModuleType:
+    """The extension's entry file, loaded without starting the server."""
+    spec = importlib.util.spec_from_file_location("sfgov_entry", EXTENSION / "server.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def sfgov_tool_names() -> set[str]:
     source = (ROOT / "src" / "opencivicquery" / "mcp_server.py").read_text()
     return set(re.findall(r'@tool\(\s*name="([a-z_]+_sfgov(?:_[a-z_]+)?)"', source))
@@ -48,19 +57,41 @@ def test_the_manifest_runs_the_entry_file_with_uv_and_lists_the_sfgov_tools() ->
     ]
     names = {tool["name"] for tool in manifest["tools"]}
     muckrock = {"search_muckrock_requests", "get_muckrock_request"}
-    assert names == sfgov_tool_names() | muckrock | {"pin_snapshot", "get_snapshot"}
+    legiscan = {"search_congress_bills", "get_congress_bill", "get_bill_text"}
+    assert names == sfgov_tool_names() | muckrock | legiscan | {"pin_snapshot", "get_snapshot"}
     assert server["mcp_config"]["env"] == {
         "OPENCIVICQUERY_MUCKROCK_USERNAME": "${user_config.muckrock_username}",
         "OPENCIVICQUERY_MUCKROCK_PASSWORD": "${user_config.muckrock_password}",
+        "OPENCIVICQUERY_LEGISCAN_API_KEY": "${user_config.legiscan_api_key}",
     }
     assert manifest["user_config"]["muckrock_password"]["sensitive"] is True
     assert manifest["user_config"]["muckrock_username"]["required"] is False
+    assert manifest["user_config"]["legiscan_api_key"]["sensitive"] is True
+    assert manifest["user_config"]["legiscan_api_key"]["required"] is False
     assert names == builder().EXPECTED_TOOLS
-    entry = (EXTENSION / "server.py").read_text()
-    offered = re.search(r'"OPENCIVICQUERY_TOOLS"\] = \(([^)]*)\)', entry)
-    assert offered is not None
-    joined = "".join(re.findall(r'"([^"]*)"', offered.group(1)))
-    assert set(joined.split(",")) == names
+    assert legiscan == builder().LEGISCAN_TOOLS
+    entry = entry_module()
+    assert set(entry.offered_tools({}).split(",")) == names - legiscan
+    assert set(entry.TOOLS.split(",")) == builder().BASE_TOOLS
+
+
+@pytest.mark.parametrize(
+    ("value", "offered"),
+    [
+        (None, False),
+        ("", False),
+        ("   ", False),
+        ("${user_config.legiscan_api_key}", False),
+        ("Abc123Abc123Abc123", True),
+    ],
+)
+def test_the_legiscan_tools_are_offered_only_with_a_key(value: str | None, offered: bool) -> None:
+    entry = entry_module()
+    environ = {} if value is None else {"OPENCIVICQUERY_LEGISCAN_API_KEY": value}
+    tools = set(entry.offered_tools(environ).split(","))
+    legiscan = {"search_congress_bills", "get_congress_bill", "get_bill_text"}
+    assert (legiscan <= tools) is offered
+    assert tools - legiscan == builder().BASE_TOOLS
 
 
 def test_the_extension_deployment_loads() -> None:

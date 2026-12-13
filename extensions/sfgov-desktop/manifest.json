@@ -2,9 +2,9 @@
   "manifest_version": "0.4",
   "name": "opencivicquery-sfgov",
   "display_name": "OpenCivicQuery: SF.gov and MuckRock",
-  "version": "0.2.1",
-  "description": "Live answers from San Francisco's city website, SF.gov, and public records requests that others filed through MuckRock, each with evidence a reporter can cite.",
-  "long_description": "OpenCivicQuery's local tools, run on your own computer.\n\nSF.gov tools read the content interface behind www.sf.gov directly, so answers are live and cover every agency on the site.\n\n- **find_sfgov_news** lists an agency's news pages in a date range.\n- **find_sfgov_meetings** lists a board's or commission's meeting pages in a date range, with the files attached to each page, such as minutes, and video links.\n- **search_sfgov** finds pages by words in the title, or files in SF.gov's document library.\n- **get_sfgov_page** returns the text of one news or meeting page.\n\nMuckRock tools use your newsroom's own MuckRock account, which you enter in this extension's settings. A free account is enough.\n\n- **search_muckrock_requests** finds requests others filed with a city's or county's agencies.\n- **get_muckrock_request** reads one request: the messages with the agency and the files it sent.\n\nEvery answer carries warnings, presentation rules, and an evidence snapshot saved on this computer under ~/.opencivicquery/snapshots; pin_snapshot and get_snapshot keep and read them.",
+  "version": "0.3.0",
+  "description": "Live answers from San Francisco's city website, SF.gov, public records requests that others filed through MuckRock, and, with your own LegiScan key, bills of Congress and bill text, each with evidence a reporter can cite.",
+  "long_description": "OpenCivicQuery's local tools, run on your own computer.\n\nSF.gov tools read the content interface behind www.sf.gov directly, so answers are live and cover every agency on the site.\n\n- **find_sfgov_news** lists an agency's news pages in a date range.\n- **find_sfgov_meetings** lists a board's or commission's meeting pages in a date range, with the files attached to each page, such as minutes, and video links.\n- **search_sfgov** finds pages by words in the title, or files in SF.gov's document library.\n- **get_sfgov_page** returns the text of one news or meeting page.\n\nMuckRock tools use your newsroom's own MuckRock account, which you enter in this extension's settings. A free account is enough.\n\n- **search_muckrock_requests** finds requests others filed with a city's or county's agencies.\n- **get_muckrock_request** reads one request: the messages with the agency and the files it sent.\n\nLegiScan tools use your own LegiScan API key, which you enter in this extension's settings. LegiScan gives free keys for personal, non-commercial use. Without a key these tools are not offered.\n\n- **search_congress_bills** finds bills of Congress by words.\n- **get_congress_bill** reads one bill of Congress: its sponsors, actions, and how each member voted.\n- **get_bill_text** returns the newest text of a bill of Congress or of any state legislature.\n\nEvery answer carries warnings, presentation rules, and an evidence snapshot saved on this computer under ~/.opencivicquery/snapshots; pin_snapshot and get_snapshot keep and read them.",
   "author": {
     "name": "Rongcheng Zhang",
     "url": "https://github.com/jdzhrch"
@@ -30,7 +30,8 @@
       ],
       "env": {
         "OPENCIVICQUERY_MUCKROCK_USERNAME": "${user_config.muckrock_username}",
-        "OPENCIVICQUERY_MUCKROCK_PASSWORD": "${user_config.muckrock_password}"
+        "OPENCIVICQUERY_MUCKROCK_PASSWORD": "${user_config.muckrock_password}",
+        "OPENCIVICQUERY_LEGISCAN_API_KEY": "${user_config.legiscan_api_key}"
       }
     }
   },
@@ -45,6 +46,13 @@
       "type": "string",
       "title": "MuckRock password",
       "description": "The password of that MuckRock account. Claude Desktop keeps it in your system's secure storage.",
+      "required": false,
+      "sensitive": true
+    },
+    "legiscan_api_key": {
+      "type": "string",
+      "title": "LegiScan API key",
+      "description": "Your own LegiScan API key, for the tools that read bills of Congress and bill text. Leave empty to go without them. Claude Desktop keeps it in your system's secure storage.",
       "required": false,
       "sensitive": true
     }
@@ -75,6 +83,18 @@
       "description": "Read one MuckRock request: its messages with the agency and the files the agency sent."
     },
     {
+      "name": "search_congress_bills",
+      "description": "Find bills of Congress by words, with your own LegiScan key."
+    },
+    {
+      "name": "get_congress_bill",
+      "description": "Read one bill of Congress: sponsors, actions, and how each member voted, with your own LegiScan key."
+    },
+    {
+      "name": "get_bill_text",
+      "description": "Return the newest text of a bill of Congress or a state legislature, with your own LegiScan key."
+    },
+    {
       "name": "pin_snapshot",
       "description": "Keep an answer's evidence snapshot so it is not deleted."
     },
@@ -98,7 +118,8 @@
     "journalism",
     "public records",
     "meetings",
-    "muckrock"
+    "muckrock",
+    "legislation"
   ],
   "license": "MIT"
 }

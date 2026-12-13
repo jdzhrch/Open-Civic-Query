@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXTENSION = ROOT / "extensions" / "sfgov-desktop"
 DIST = ROOT / "dist"
 MCPB_CLI = "@anthropic-ai/mcpb@2.1.2"
-EXPECTED_TOOLS = {
+BASE_TOOLS = {
     "find_sfgov_news",
     "find_sfgov_meetings",
     "search_sfgov",
@@ -38,6 +38,9 @@ EXPECTED_TOOLS = {
     "pin_snapshot",
     "get_snapshot",
 }
+LEGISCAN_TOOLS = {"search_congress_bills", "get_congress_bill", "get_bill_text"}
+# The manifest lists every tool; the server offers the LegiScan ones only with a key.
+EXPECTED_TOOLS = BASE_TOOLS | LEGISCAN_TOOLS
 ROOT_FILES = ("pyproject.toml", "uv.lock", "README.md", "LICENSE")
 EXTENSION_FILES = ("manifest.json", "server.py", "deployment.yaml")
 FIXED_TIME = (1980, 1, 1, 0, 0, 0)
@@ -104,7 +107,8 @@ async def smoke(bundle: Path, *, call: bool) -> None:
         async with Client(parameters, mode="legacy", read_timeout_seconds=300) as client:
             names = sorted(tool.name for tool in (await client.list_tools()).tools)
             print(f"tools: {names}")
-            if set(names) != EXPECTED_TOOLS:
+            # The smoke test passes no LegiScan key, so the LegiScan tools stay out.
+            if set(names) != BASE_TOOLS:
                 raise SystemExit("the packaged server offers other tools than expected")
             if call:
                 result = await client.call_tool(
