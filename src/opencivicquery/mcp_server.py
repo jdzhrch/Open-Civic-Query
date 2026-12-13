@@ -376,8 +376,9 @@ STATE_FIELD = Field(
 STATE_SESSION_FIELD = Field(
     description=(
         "The legislative session as Open States names it for that state, such as 20252026 "
-        "for California's 2025-2026 Regular Session. Omit it for the most recent regular "
-        "session; an unknown session gets a list of recent ones."
+        "for California's 2025-2026 Regular Session. Omit it for the newest regular session "
+        "that has begun; the answer names the session it read. An unknown session gets a list "
+        "of recent ones."
     ),
     max_length=40,
 )
@@ -2177,8 +2178,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             str | None,
             Field(
                 description=(
-                    "Optional member's name as the legislature prints it on bills, often the "
-                    "surname, such as Wiener in California, or an Open States person id."
+                    "Optional member's name exactly as the legislature records it, or an Open "
+                    "States person id. California records surnames, such as Wiener; New York "
+                    "records full names, such as Brian Kavanagh."
                 ),
                 max_length=STATE_MAX_SPONSOR,
             ),
@@ -2187,8 +2189,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             Literal["any", "author"],
             Field(
                 description=(
-                    "With a sponsor: any counts every sponsorship; author keeps bills the "
-                    "member authored, for California only."
+                    "With a sponsor: any counts every sponsorship; author keeps only the "
+                    "sponsorships Open States marks author in California or primary in other "
+                    "states, as most legislatures' records mark a lead sponsor."
                 )
             ),
         ] = "any",
@@ -2238,8 +2241,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             str,
             Field(
                 description=(
-                    "The measure number as Open States lists it, such as SB 79 in California "
-                    "or HB 1."
+                    "The measure number as search_state_bills shows it, such as SB 79 in "
+                    "California or S 9571 in New York."
                 ),
                 max_length=STATE_MAX_BILL,
             ),
