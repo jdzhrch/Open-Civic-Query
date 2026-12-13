@@ -2189,8 +2189,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             Literal["any", "author"],
             Field(
                 description=(
-                    "With a sponsor: any counts every sponsorship; author keeps only the "
-                    "sponsorships Open States marks author in California or primary in other "
+                    "With a sponsor: any counts every sponsorship; author keeps only lead "
+                    "sponsorships, those Open States classifies author in California and "
+                    "Indiana, sponsor in Colorado, Nevada, and Wyoming, and primary in other "
                     "states, as most legislatures' records mark a lead sponsor."
                 )
             ),

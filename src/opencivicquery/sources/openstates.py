@@ -274,6 +274,7 @@ _INTERFACE = re.compile(r"(?<![a-z])api(?![a-z])|graphql|webservices|solarapi|\.
 # wslwebservices.leg.wa.gov's .asmx pages, and solarapi. Matched on the lowercased host and
 # path; api counts only apart from other letters, so capitol.texas.gov passes.
 _DATA_FILE = re.compile(r"\.(?:xml|json)$")
+_DIGIT = re.compile(r"[0-9]")
 _OPENSTATES_PAGES = frozenset({"openstates.org", "open.pluralpolicy.com"})
 _SPECIAL_NAME = re.compile(r"\b(?:special|called|extraordinary)\b", re.IGNORECASE)
 # checked 2026-12-13: Georgia's sessions carry no classification, and its 2026_ss is named
@@ -367,23 +368,42 @@ SPONSORSHIP_WARNING = (
 )
 # checked 2026-12-13: California's sponsorships were classified author and other roles; New
 # York's, Michigan's, and Ohio's primary and cosponsor; Texas's, Georgia's, Arizona's, and
-# Puerto Rico's primary. Open States' scrapers for Colorado, Nevada, and Wyoming classify a
-# lead sponsor sponsor, and Indiana's author or sponsor (openstates-scrapers, scrapers/co,
-# nv, wy, and in/bills.py, read 2026-12-13), so there role author can match nothing.
+# Puerto Rico's primary. Colorado's lead sponsors were classified sponsor (2026A HB 1345:
+# every lead sponsor had classification sponsor and primary true), and Indiana's author
+# (2026 SB 179: classification author, primary true). Open States' scrapers for Nevada and
+# Wyoming also classify a lead sponsor sponsor, and Indiana's writes sponsor for some
+# sponsorships too, which role author leaves out (openstates-scrapers, scrapers/nv, wy, and
+# in/bills.py, read 2026-12-13).
 LEAD_SPONSOR_CLASSIFICATION = "primary"
-LEAD_SPONSOR_ZERO_WARNING = (
-    "With role author, this search kept only sponsorships Open States marks primary, and some "
-    "legislatures' records mark a lead sponsor another way. Search again with role any before "
-    "you say the member led no bill."
-)
+"""The classification role author asks for in a state missing from the table below."""
+LEAD_SPONSOR_CLASSIFICATIONS = {
+    "CA": "author",
+    "IN": "author",
+    "CO": "sponsor",
+    "NV": "sponsor",
+    "WY": "sponsor",
+}
+
+
+def lead_sponsor_classification(code: str) -> str:
+    """The sponsorship classification that role author asks Open States for in a state."""
+    return LEAD_SPONSOR_CLASSIFICATIONS.get(code, LEAD_SPONSOR_CLASSIFICATION)
+
+
+def _lead_sponsor_zero_warning(code: str) -> str:
+    return (
+        "With role author, this search kept only sponsorships Open States classifies "
+        f"{lead_sponsor_classification(code)}, and a legislature's record can mark a lead "
+        "sponsor another way. Search again with role any before you say the member led no bill."
+    )
 
 
 def _lead_sponsor_warning(code: str) -> str:
     return (
-        f"For {STATES[code].place}, role author keeps the bills on which Open States marks the "
-        "member's sponsorship primary. Open States takes that mark from "
-        f"{STATES[code].own}'s record, so read a bill's sponsors with get_state_bill before "
-        "you call the member its lead sponsor."
+        f"For {STATES[code].place}, role author keeps the bills on which Open States classifies "
+        f"the member's sponsorship {lead_sponsor_classification(code)}. Open States takes that "
+        f"classification from {STATES[code].own}'s record, so read a bill's sponsors with "
+        "get_state_bill before you call the member its lead sponsor."
     )
 
 
@@ -806,6 +826,18 @@ def _on_legislature_host(host: str, state: str) -> bool:
     )
 
 
+def _names_a_record(path: str, query: str, fragment: str) -> bool:
+    """Whether a link can open one bill's or one vote's own page.
+
+    Such a page names its record by a bill number, a session year, or a record id, and each
+    of those holds a digit. A link with no digit in its path, query, or fragment opens a home
+    page or a listing. checked 2026-12-13: Alabama's only bill source was the listing page
+    https://alaleg.gov/legislation?session=current, and Rhode Island's was the status site's
+    home page, https://status.rilegislature.gov/.
+    """
+    return _DIGIT.search(path + query + fragment) is not None
+
+
 # official: docs.openstates.org/api-v2/types: a bill's sources are the URLs Open States used
 # in compiling it. checked 2026-11-27: every California bill's sources named a
 # leginfo.legislature.ca.gov page.
@@ -815,7 +847,8 @@ def _legislature_page(source: Any, state: str) -> str | None:
     Only a page on the state's legislature hosts counts, and never a data interface there:
     some states' sources list an interface address before the bill page, such as New York's
     Open Legislation API and Georgia's, which needs a token (openstates-scrapers,
-    scrapers/ny/bills.py and scrapers/ga/bills.py, read 2026-12-13).
+    scrapers/ny/bills.py and scrapers/ga/bills.py, read 2026-12-13). A home page or a listing
+    on those hosts does not count either, since it does not open the record's own page.
     """
     if not isinstance(source, dict):
         return None
@@ -833,6 +866,7 @@ def _legislature_page(source: Any, state: str) -> str | None:
         or _DATA_FILE.search(path) is not None
         or (isinstance(note, str) and _API_NOTE.search(note) is not None)
         or _SECRET_QUERY.search(parts.query) is not None
+        or not _names_a_record(parts.path, parts.query, parts.fragment)
     ):
         return None
     return link
@@ -1268,10 +1302,10 @@ class OpenStates:
             if name:
                 params.append(("sponsor", name))
                 if role == "author":
-                    # role author asks for the lead sponsor: author in California, and
-                    # primary, Open States' usual mark, in every other state.
-                    lead = "author" if code == "CA" else LEAD_SPONSOR_CLASSIFICATION
-                    params.append(("sponsor_classification", lead))
+                    # role author asks for the lead sponsor, by the classification each
+                    # state's records give one, and primary, Open States' usual mark, in a
+                    # state the table does not name.
+                    params.append(("sponsor_classification", lead_sponsor_classification(code)))
             if since:
                 params.append(("action_since", since.isoformat()))
             params += [
@@ -1315,7 +1349,7 @@ class OpenStates:
             if total == 0 and name and not _PERSON_ID.fullmatch(name):
                 warnings.append(SPONSOR_NAME_WARNING)
             if total == 0 and name and role == "author" and code != "CA":
-                warnings.append(LEAD_SPONSOR_ZERO_WARNING)
+                warnings.append(_lead_sponsor_zero_warning(code))
             unlinked = [row["identifier"] for row in rows if row["legislature_url"] is None]
             if unlinked:
                 # Only numbers of the usual form are repeated in the warning, so an odd

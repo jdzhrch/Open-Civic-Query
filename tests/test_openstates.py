@@ -1010,10 +1010,48 @@ def test_a_page_on_the_legislature_own_site_is_its_link(state: str, url: str) ->
         ("NY", {"url": "https://www.nysenate.gov/bill\u202e"}),
         ("NY", "https://www.nysenate.gov/bill"),
         ("GU", {"url": "https://guamlegislature.gov/bill/1"}),
+        # A home page or a listing on the legislature's own host. checked 2026-12-13: these
+        # two were the only sources of Alabama's and Rhode Island's bills.
+        ("AL", {"url": "https://alaleg.gov/legislation?session=current"}),
+        ("RI", {"url": "https://status.rilegislature.gov/"}),
+        ("RI", {"url": "https://status.rilegislature.gov"}),
+        ("NY", {"url": "https://www.nysenate.gov/legislation/bills"}),
     ],
 )
 def test_other_pages_are_not_the_legislature_link(state: str, source_entry: Any) -> None:
     assert openstates._legislature_page(source_entry, state) is None
+
+
+@pytest.mark.parametrize(
+    ("state", "url"),
+    [
+        ("AL", "https://alaleg.gov/legislation?session=current"),
+        ("RI", "https://status.rilegislature.gov/"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_listing_or_home_page_falls_back_to_open_states(state: str, url: str) -> None:
+    bill = new_york_bill()
+    bill["jurisdiction"] = {"id": jurisdiction_id(state), "name": STATES[state].name}
+    bill["identifier"] = "HB 12"
+    bill["session"] = "2026"
+    bill["sources"] = [{"url": url, "note": ""}]
+    for vote in bill["votes"]:
+        vote["sources"] = [{"url": url}]
+    sessions = [dict(NY_SESSIONS[1], identifier="2026", name="2026 Regular Session")]
+    route, _ = site(jurisdiction=jurisdiction_for(state, sessions), bill=bill)
+
+    found = await source(route).get_bill(state=state, bill="HB 12").run()
+
+    row = found.result.rows[0]
+    assert row["legislature_url"] is None
+    assert all(vote["source_url"] is None for vote in row["votes"])
+    assert found.result.source_url == row["openstates_url"]
+    assert any(
+        w.startswith("Open States gave no link to the legislature's page for this bill")
+        for w in found.warnings
+    )
+    assert url not in json.dumps(found.result.rows)
 
 
 def test_every_legislature_has_its_own_hosts() -> None:
@@ -1335,8 +1373,8 @@ async def test_role_author_keeps_the_lead_sponsor_in_every_state() -> None:
     warning = openstates._lead_sponsor_warning("NY")
     assert warning in found.warnings
     assert warning.startswith(
-        "For New York, role author keeps the bills on which Open States marks the member's "
-        "sponsorship primary."
+        "For New York, role author keeps the bills on which Open States classifies the "
+        "member's sponsorship primary."
     )
     assert openstates.SPONSORSHIP_WARNING not in found.warnings
     assert openstates.ROLE_WARNING not in found.warnings
@@ -1633,12 +1671,14 @@ async def test_with_no_legislature_link_the_no_text_warning_points_to_open_state
 
 @pytest.mark.asyncio
 async def test_role_author_with_no_match_outside_california_suggests_role_any() -> None:
-    route, requests = site(jurisdiction=jurisdiction_for("CO", DC_SESSIONS), bills=EMPTY_SEARCH)
+    route, requests = site(jurisdiction=jurisdiction_for("NE", DC_SESSIONS), bills=EMPTY_SEARCH)
 
-    found = await source(route).search_bills(state="CO", sponsor="Jane Doe", role="author").run()
+    found = await source(route).search_bills(state="NE", sponsor="Jane Doe", role="author").run()
 
     assert requests[-1].url.params["sponsor_classification"] == "primary"
-    assert openstates.LEAD_SPONSOR_ZERO_WARNING in found.warnings
+    warning = openstates._lead_sponsor_zero_warning("NE")
+    assert warning in found.warnings
+    assert "classifies primary" in warning and "role any" in warning
     assert openstates.SPONSOR_NAME_WARNING in found.warnings
 
 
@@ -1648,4 +1688,47 @@ async def test_role_author_in_california_gets_no_role_any_hint() -> None:
 
     found = await source(route).search_bills(state="CA", sponsor="Wiener", role="author").run()
 
-    assert openstates.LEAD_SPONSOR_ZERO_WARNING not in found.warnings
+    assert not any(w.startswith("With role author, this search kept") for w in found.warnings)
+
+
+# checked 2026-12-13: Colorado's 2026A HB 1345 classified every lead sponsor sponsor, with
+# primary true, and Indiana's 2026 SB 179 classified its lead sponsor author, with primary
+# true. Open States' scrapers for Nevada and Wyoming also write sponsor.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "classification"),
+    [
+        ("CA", "author"),
+        ("IN", "author"),
+        ("CO", "sponsor"),
+        ("NV", "sponsor"),
+        ("WY", "sponsor"),
+        ("NY", "primary"),
+        ("TX", "primary"),
+        ("DC", "primary"),
+    ],
+)
+async def test_role_author_asks_for_each_state_lead_sponsor_classification(
+    state: str, classification: str
+) -> None:
+    jurisdiction = JURISDICTION if state == "CA" else jurisdiction_for(state, DC_SESSIONS)
+    route, requests = site(jurisdiction=jurisdiction, bills=EMPTY_SEARCH)
+
+    found = await source(route).search_bills(state=state, sponsor="Jane Doe", role="author").run()
+
+    assert requests[-1].url.params["sponsor_classification"] == classification
+    assert openstates.lead_sponsor_classification(state) == classification
+    if state == "CA":
+        assert openstates.ROLE_WARNING in found.warnings
+        return
+    warning = openstates._lead_sponsor_warning(state)
+    assert warning in found.warnings
+    assert f"classifies the member's sponsorship {classification}." in warning
+    zero = openstates._lead_sponsor_zero_warning(state)
+    assert zero in found.warnings
+    assert f"Open States classifies {classification}," in zero
+
+
+def test_every_state_in_the_lead_sponsor_table_is_a_state() -> None:
+    assert set(openstates.LEAD_SPONSOR_CLASSIFICATIONS) <= set(STATES)
+    assert set(openstates.LEAD_SPONSOR_CLASSIFICATIONS.values()) <= {"author", "sponsor"}
