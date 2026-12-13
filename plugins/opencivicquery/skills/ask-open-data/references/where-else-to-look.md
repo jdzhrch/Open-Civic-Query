@@ -371,9 +371,10 @@ These tools describe coverage of records that the agency entries below point to.
 
 ### LegiScan MCP server (sh-patterson)
 - **Holds:** LegiScan's legislative data for all 50 states and Congress: bills with sponsors, history, and texts; roll call votes with each legislator's position; legislators; and full-text search.
-- **Access:** a connector for AI assistants that runs on the reporter's computer through Node.js. It needs a free LegiScan account and API key; free keys allow 30,000 queries a month.
+- **Access:** a connector for AI assistants that runs on the reporter's computer through Node.js. It needs a free LegiScan account and API key; LegiScan's free Public API allows 10,000 queries a month.
 - **Cost:** free; open source (MIT license).
 - **Source:** https://raw.githubusercontent.com/sh-patterson/legiscan-mcp/main/README.md (checked 2026-12-11, page)
+- **Source:** https://legiscan.com/legiscan (checked 2026-12-13, page)
 
 ### BillTrack50
 - **Holds:** legislation in all 50 states, Congress, and the Washington, D.C. council, and state and federal regulations.
@@ -466,7 +467,7 @@ When a record sits with an agency that no tool reads, send the reporter to the a
 - **Access:** free. A hearing transcript can appear two months to two years after the hearing, and some committees do not send theirs to GovInfo; for those, try the committee's website.
 - **Cost:** free.
 - **Steps:** bills are at https://www.govinfo.gov/app/collection/bills and hearings at https://www.govinfo.gov/app/collection/chrg. Committee sites are listed at https://www.house.gov/committees and https://www.senate.gov/committees/index.htm. Members are listed at https://www.house.gov/representatives and https://www.senate.gov/senators/senators-contact.htm, with links to their own sites.
-- **The tools reach:** California bills only (`search_california_bills`, `get_california_bill`). OpenCivicQuery does not read Congress.
+- **The tools reach:** state legislatures' bills only, in all 50 states, DC, and Puerto Rico (`search_state_bills`, `get_state_bill`). OpenCivicQuery does not read Congress.
 - **Other tools:** Congress.gov MCP server, CongressMCP, LegiScan MCP server, BillTrack50, and US Government Open Data MCP, above.
 - **Ask:** the member's or the committee's press office, on its own website.
 - **Source:** https://www.govinfo.gov/help/bills (checked 2026-12-11, page)
@@ -518,7 +519,7 @@ When a record sits with an agency that no tool reads, send the reporter to the a
 - **Access:** free in a browser. Each agency's newsroom or media page names its press contact. The Governor's contact page offers a web form, mail, and (916) 445-2841, none labeled for media.
 - **Cost:** free.
 - **Steps:** find the agency at https://www.ca.gov/departments/list/. Governor: https://www.gov.ca.gov/newsroom/.
-- **The tools reach:** California bills and votes (`search_california_bills`, `get_california_bill`). Agency websites and the tax data portal are not read.
+- **The tools reach:** California bills and votes (`search_state_bills` and `get_state_bill` with state CA). Agency websites and the tax data portal are not read.
 - **Source:** https://www.ca.gov/departments/list/ (checked 2026-12-11, page)
 - **Source:** https://www.gov.ca.gov/newsroom/ (checked 2026-12-11, page)
 - **Source:** https://www.gov.ca.gov/contact/ (checked 2026-12-11, page)
@@ -539,7 +540,7 @@ When a record sits with an agency that no tool reads, send the reporter to the a
 - **Access:** each body takes records requests under its own state's public records law, usually on a page called Public Records Request, through a portal or a mailbox. Press contacts are on its newsroom or media page. USA.gov's state pages give each state's website, governor, and major agencies, and its local government page links a directory of cities and counties for each state.
 - **Cost:** set by each body.
 - **Steps:** open https://www.usa.gov/state-governments or https://www.usa.gov/local-governments and pick the state.
-- **The tools reach:** meetings, agenda items, votes, and legislation where the body publishes through Legistar (`find_meetings` and the other Legistar tools, with the body's Legistar client name); datasets on open data portals (`search_datasets`); and, where the MuckRock tools are available, requests others filed through MuckRock (`search_muckrock_requests`). For meeting transcripts, agendas, and minutes, see the Public meeting transcripts section above.
+- **The tools reach:** meetings, agenda items, votes, and legislation where the body publishes through Legistar (`find_meetings` and the other Legistar tools, with the body's Legistar client name); bills and votes of each state's legislature (`search_state_bills`, `get_state_bill`); datasets on open data portals (`search_datasets`); and, where the MuckRock tools are available, requests others filed through MuckRock (`search_muckrock_requests`). For meeting transcripts, agendas, and minutes, see the Public meeting transcripts section above.
 - **Source:** https://www.usa.gov/state-governments (checked 2026-12-11, page)
 - **Source:** https://www.usa.gov/local-governments (checked 2026-12-11, page)
 

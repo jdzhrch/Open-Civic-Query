@@ -49,8 +49,8 @@ EXPECTED_TOOLS = {
     "find_sfgov_meetings",
     "search_sfgov",
     "get_sfgov_page",
-    "search_california_bills",
-    "get_california_bill",
+    "search_state_bills",
+    "get_state_bill",
     "get_census_data",
     "pin_snapshot",
     "get_snapshot",
@@ -80,8 +80,8 @@ LOOKUP_TOOLS = (
     "find_sfgov_meetings",
     "search_sfgov",
     "get_sfgov_page",
-    "search_california_bills",
-    "get_california_bill",
+    "search_state_bills",
+    "get_state_bill",
     "get_census_data",
 )
 
@@ -177,7 +177,7 @@ def test_instructions_open_with_when_and_where_to_call(
         "get_sfgovtv_transcript",
         "find_sfusd_board_meetings",
         "get_sf_election_summary",
-        "search_california_bills",
+        "search_state_bills",
         "get_census_data",
         "list_source_packs",
     ):

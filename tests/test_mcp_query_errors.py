@@ -1785,7 +1785,7 @@ OPENSTATES_KEY = "test-openstates-key-0123"
 
 
 @pytest.mark.asyncio
-async def test_california_bill_tools_return_evidence_without_the_key_over_mcp(
+async def test_state_bill_tools_return_evidence_without_the_key_over_mcp(
     monkeypatch: pytest.MonkeyPatch,
     write_deployment: Callable[..., Path],
     tmp_path: Path,
@@ -1829,19 +1829,29 @@ async def test_california_bill_tools_return_evidence_without_the_key_over_mcp(
     try:
         async with Client(server, mode="legacy") as client:
             search = await client.call_tool(
-                "search_california_bills",
+                "search_state_bills",
                 {
+                    "state": "CA",
                     "sponsor": "Wiener",
                     "role": "author",
                     "reporter_question": "What has Wiener authored?",
                 },
             )
             bill = await client.call_tool(
-                "get_california_bill",
-                {"bill": "sb 79", "reporter_question": "How did the Assembly vote on SB 79?"},
+                "get_state_bill",
+                {
+                    "state": "ca",
+                    "bill": "sb 79",
+                    "reporter_question": "How did the Assembly vote on SB 79?",
+                },
             )
             refused = await client.call_tool(
-                "get_california_bill", {"bill": "Prop 50", "reporter_question": "Prop 50?"}
+                "get_state_bill",
+                {"state": "CA", "bill": "Prop 50", "reporter_question": "Prop 50?"},
+            )
+            unknown_state = await client.call_tool(
+                "get_state_bill",
+                {"state": "GU", "bill": "B 1", "reporter_question": "Guam bill 1?"},
             )
     finally:
         await http_client.aclose()
@@ -1857,6 +1867,10 @@ async def test_california_bill_tools_return_evidence_without_the_key_over_mcp(
         assert payload["source_updated_at"] == "2026-11-27T14:51:36.214309+00:00"
         assert payload["presentation_rules"]
     assert refused.is_error is True
+    assert unknown_state.is_error is True
+    state_error = unknown_state.structured_content["error"]
+    assert state_error["code"] == "INVALID_QUERY_ARGUMENT"
+    assert "CA" in state_error["message"] and "PR" in state_error["message"]
     assert bill.structured_content["rows"][0]["identifier"] == "SB 79"
     assert "final synthetic provision" in bill.structured_content["rows"][0]["bill_text"]
     assert search.structured_content["completeness"] == "truncated"
@@ -1868,12 +1882,14 @@ async def test_california_bill_tools_return_evidence_without_the_key_over_mcp(
     assert all(OPENSTATES_KEY not in str(request.url) for request in requests)
     events = audit_events(caplog, logger_name)
     assert [event["action"] for event in events] == [
-        "search_california_bills",
-        "get_california_bill",
-        "get_california_bill",
+        "search_state_bills",
+        "get_state_bill",
+        "get_state_bill",
+        "get_state_bill",
     ]
-    assert events[1]["arguments"] == {"bill": "SB 79", "session": None}
+    assert events[1]["arguments"] == {"state": "CA", "bill": "SB 79", "session": None}
     assert events[2]["status"] == "error"
+    assert events[3]["status"] == "error"
     # One session list for both lookups, then the search and the bill.
     assert len(requests) == 3
 

@@ -122,7 +122,8 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "event_id",
         "event_guid",
         "action_since",
-        "leginfo_url",
+        "legislature_url",
+        "openstates_url",
         "start_time",
     }
 
@@ -157,8 +158,8 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "find_sfgov_meetings",
         "search_sfgov",
         "get_sfgov_page",
-        "search_california_bills",
-        "get_california_bill",
+        "search_state_bills",
+        "get_state_bill",
         "get_census_data",
         "pin_snapshot",
         "get_snapshot",

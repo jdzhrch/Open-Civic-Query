@@ -63,7 +63,9 @@ from opencivicquery.sources.nextrequest import MAX_TEXT_LENGTH as REQUESTS_MAX_T
 from opencivicquery.sources.nextrequest import NEXTREQUEST_HOST, RecordsRequests
 from opencivicquery.sources.nonprofits import MAX_NAME_LENGTH as NONPROFIT_MAX_NAME
 from opencivicquery.sources.nonprofits import MAX_SEARCH_PAGE, NONPROFITS_HOST, NonprofitExplorer
+from opencivicquery.sources.openstates import MAX_BILL_LENGTH as STATE_MAX_BILL
 from opencivicquery.sources.openstates import MAX_SPONSOR_LENGTH as STATE_MAX_SPONSOR
+from opencivicquery.sources.openstates import MAX_STATE_LENGTH as STATE_MAX_STATE
 from opencivicquery.sources.openstates import MAX_TEXT_LENGTH as STATE_MAX_TEXT
 from opencivicquery.sources.openstates import OPENSTATES_HOST, OpenStates
 from opencivicquery.sources.public_archive import MAX_TEXT_LENGTH as ARCHIVE_MAX_TEXT
@@ -114,8 +116,8 @@ SERVER_ROUTING = (
     "then get_sfusd_board_agenda.\n"
     "- San Francisco elections: find_sf_election_results, then "
     "get_sf_election_summary.\n"
-    "- California bills and votes: search_california_bills, then "
-    "get_california_bill.\n"
+    "- Bills and votes in a state legislature, DC, or Puerto Rico: search_state_bills, then "
+    "get_state_bill.\n"
     "- Census figures for an area: get_census_data. An address's district: "
     "geocode_address.\n"
     "- Counts of city records, such as 311 calls, permits, evictions, police incidents, or "
@@ -157,8 +159,8 @@ SERVER_INTRODUCTION = (
     "- New York City contracts: registered and pending contracts of city agencies on the "
     "Comptroller's Checkbook NYC, with each contract's vendor, original and current amounts, "
     "version, dates, and award method.\n"
-    "- California bills: authors, actions, and how legislators voted. Not what a bill or a "
-    "California code section says.\n"
+    "- State bills in all 50 states, DC, and Puerto Rico: sponsors, actions, and how "
+    "legislators voted. Not what a bill or a state code section says.\n"
     "- Federal records: court opinions, contracts and grants, SEC filings, nonprofits' IRS tax "
     "filings, Census estimates for an area, and which county, tract, or district an address "
     "lies in.\n\n"
@@ -363,12 +365,21 @@ SFGOV_OPTIONAL_AGENCY_FIELD = Field(
     max_length=SFGOV_MAX_AGENCY,
 )
 
+STATE_FIELD = Field(
+    description=(
+        "The two-letter postal code of the state, DC, or Puerto Rico whose legislature to "
+        "read, such as CA, NY, or PR."
+    ),
+    min_length=1,
+    max_length=STATE_MAX_STATE,
+)
 STATE_SESSION_FIELD = Field(
     description=(
-        "The legislative session as Open States names it, such as 20252026 for the 2025-2026 "
-        "Regular Session. Omit it for the most recent session."
+        "The legislative session as Open States names it for that state, such as 20252026 "
+        "for California's 2025-2026 Regular Session. Omit it for the most recent regular "
+        "session; an unknown session gets a list of recent ones."
     ),
-    max_length=30,
+    max_length=40,
 )
 EVENT_GUID_FIELD = Field(
     description=(
@@ -2136,16 +2147,19 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         return state.openstates
 
     @tool(
-        name="search_california_bills",
+        name="search_state_bills",
         description=(
-            "Which California bills deal with a topic or come from a legislator? Search bills and "
-            "resolutions of the California Legislature, through Open States, by words, by the "
-            "member who sponsored them, or by recent action, in one session. Returns Open States' "
-            "count of matches and the first 20, most recent action first, each with its status and "
-            "a link to the Legislature's page. Same response shape and rules as query_dataset."
+            "Which bills in a state legislature deal with a topic or come from a legislator? "
+            "Search the bills and resolutions of one state's legislature, DC's Council, or "
+            "Puerto Rico's Legislative Assembly, through Open States, by words, by the member "
+            "who sponsored them, or by recent action, in one session. Returns Open States' "
+            "count of matches and the first 20, most recent action first, each with its status "
+            "and a link to the legislature's page when Open States gives one. Same response "
+            "shape and rules as query_dataset."
         ),
     )
-    async def search_california_bills(
+    async def search_state_bills(
+        state: Annotated[str, STATE_FIELD],
         reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
         ctx: Context[AppState],
         text: Annotated[
@@ -2163,15 +2177,20 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             str | None,
             Field(
                 description=(
-                    "Optional member's name as the Legislature prints it on bills, usually "
-                    "the surname, such as Wiener, or an Open States person id."
+                    "Optional member's name as the legislature prints it on bills, often the "
+                    "surname, such as Wiener in California, or an Open States person id."
                 ),
                 max_length=STATE_MAX_SPONSOR,
             ),
         ] = None,
         role: Annotated[
             Literal["any", "author"],
-            Field(description="With a sponsor: any includes coauthored bills; author does not."),
+            Field(
+                description=(
+                    "With a sponsor: any counts every sponsorship; author keeps bills the "
+                    "member authored, for California only."
+                )
+            ),
         ] = "any",
         action_since: Annotated[
             str | None,
@@ -2184,6 +2203,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         ] = None,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
         arguments = {
+            "state": state,
             "text": text,
             "session": session,
             "sponsor": sponsor,
@@ -2192,7 +2212,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         }
         return await run_lookup(
             ctx,
-            action="search_california_bills",
+            action="search_state_bills",
             reporter_question=reporter_question,
             arguments=arguments,
             host=OPENSTATES_HOST,
@@ -2200,30 +2220,38 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         )
 
     @tool(
-        name="get_california_bill",
+        name="get_state_bill",
         description=(
-            "Who wrote a California bill, what happened to it, and how did legislators vote? Read "
-            "one California bill or resolution through Open States: its authors and coauthors, "
-            "every recorded action, and each roll call with its tally and how each member voted. "
-            "The tool also tries to read the current bill text from the Legislature's page; when "
-            "that read fails the text is null and the answer is partial, so do not count on it "
-            "for what a bill says. "
-            "Same response shape and rules as query_dataset."
+            "Who sponsored a state bill, what happened to it, and how did legislators vote? "
+            "Read one bill or resolution of a state legislature, DC's Council, or Puerto "
+            "Rico's Legislative Assembly through Open States: its sponsors, every recorded "
+            "action, and each roll call with its tally and how each member voted. For "
+            "California the tool also tries to read the current bill text from the "
+            "Legislature's page; when that read fails the text is null and the answer is "
+            "partial, so do not count on it for what a bill says. Bills of other states come "
+            "without text. Same response shape and rules as query_dataset."
         ),
     )
-    async def get_california_bill(
+    async def get_state_bill(
+        state: Annotated[str, STATE_FIELD],
         bill: Annotated[
             str,
-            Field(description="The measure number, such as SB 79 or AB 1.", max_length=12),
+            Field(
+                description=(
+                    "The measure number as Open States lists it, such as SB 79 in California "
+                    "or HB 1."
+                ),
+                max_length=STATE_MAX_BILL,
+            ),
         ],
         reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
         ctx: Context[AppState],
         session: Annotated[str | None, STATE_SESSION_FIELD] = None,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
-        arguments = {"bill": bill, "session": session}
+        arguments = {"state": state, "bill": bill, "session": session}
         return await run_lookup(
             ctx,
-            action="get_california_bill",
+            action="get_state_bill",
             reporter_question=reporter_question,
             arguments=arguments,
             host=OPENSTATES_HOST,

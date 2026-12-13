@@ -33,7 +33,7 @@ SHORT_DESCRIPTION = "Facts from government records, with evidence a reporter can
 LONG_DESCRIPTION = (
     "Answers reporters' questions from government records, not news coverage: local "
     "meetings and votes, campaign finance and lobbying, city open data, San Francisco's city "
-    "website, California bills, court opinions, and federal records. Every answer carries "
+    "website, state bills, court opinions, and federal records. Every answer carries "
     "the counting rule, completeness, the exact query, a link to the live source, and an "
     "evidence snapshot."
 )

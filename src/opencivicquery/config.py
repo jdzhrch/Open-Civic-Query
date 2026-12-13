@@ -56,7 +56,7 @@ class RuntimeSettings(BaseModel):
     """Census Data API key. Without it, the census data tool refuses to run."""
     govinfo_api_key: SecretStr | None = None
     openstates_api_key: SecretStr | None = None
-    """Open States API key. Without it, the California bill tools refuse to run."""
+    """Open States API key. Without it, the state bill tools refuse to run."""
     muckrock_username: str | None = Field(default=None, repr=False)
     muckrock_password: SecretStr | None = None
     """A newsroom's own MuckRock account, set in the Claude Desktop extension's settings.

@@ -1,17 +1,19 @@
-"""Open States API v3: bills, sponsors, actions, and votes of the California Legislature.
+"""Open States API v3: bills, sponsors, actions, and votes of state legislatures.
 
-Open States compiles state legislative records from each legislature's own data and serves
-them at v3.openstates.org. The API needs a key. The key travels only in the X-API-KEY
-header, never in a URL, and nothing this module returns or raises carries it. The host and
-the California jurisdiction are fixed; the caller supplies only search words, a session, a
-sponsor's name, a date, and a bill number, each checked before any request.
+Open States compiles legislative records from each legislature's own data for the 50
+states, the District of Columbia, and Puerto Rico, and serves them at v3.openstates.org.
+The API needs a key. The key travels only in the X-API-KEY header, never in a URL, and
+nothing this module returns or raises carries it. The host is fixed; the caller supplies
+only a state's two-letter code, search words, a session, a sponsor's name, a date, and a
+bill number, each checked before any request.
 
 A free key allows 250 requests a day (counted in UTC) and 10 a minute for the whole server,
-so a lookup sends at most two: the jurisdiction's session list and update time, kept for six
-hours, and the bill search or the bill itself.
+so a lookup sends at most two: the state's session list and update time, kept for six
+hours per state, and the bill search or the bill itself.
 
-Single-bill lookups also read the Legislature's current bill text on its fixed text
-page. The text client has its own connection and never receives the Open States key.
+Single-bill lookups for California also read the Legislature's current bill text on its
+fixed text page. The text client has its own connection and never receives the Open States
+key. Bills of other states come without text.
 
 API documentation: https://docs.openstates.org/api-v3/
 """
@@ -27,7 +29,7 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
@@ -41,7 +43,6 @@ OPENSTATES_HOST = "v3.openstates.org"
 SOURCE_NAME = "Open States API"
 _API = f"https://{OPENSTATES_HOST}"
 DOCS_URL = "https://docs.openstates.org/api-v3/"
-JURISDICTION_ID = "ocd-jurisdiction/country:us/state:ca/government"
 JURISDICTION_CACHE_SECONDS = 6 * 3600.0
 SEARCH_PAGE_SIZE = 20
 # checked 2026-11-27: per_page above 20 on /bills is refused by the API's own check; 20
@@ -54,22 +55,142 @@ REQUESTS_PER_MINUTE = 10
 # Open States' limit for a free key, for the whole server; this process keeps to it alone.
 MAX_TEXT_LENGTH = 100
 MAX_SPONSOR_LENGTH = 60
+MAX_BILL_LENGTH = 24
+MAX_STATE_LENGTH = 30
+
+
+class Legislature(NamedTuple):
+    """One state's legislature as these tools name it, with the clock where it meets."""
+
+    name: str
+    """The state, such as California, for titles."""
+    place: str
+    """The state in running text, such as the District of Columbia."""
+    body: str
+    """The legislature in running text, such as the California legislature."""
+    utc_offset: int
+    """Hours from UTC of standard time where the legislature meets."""
+    dst: bool
+    """Whether the seat of the legislature keeps daylight saving time."""
+
+
+# official: Open States covers 52 jurisdictions, one for each state and two more for the
+# District of Columbia and Puerto Rico (docs.openstates.org/api-v2/types). Its state
+# metadata names each one's time zone as capital_tz (openstates-core,
+# openstates/metadata/data/<state>.py, read 2026-12-13), and the standard offsets and
+# daylight saving flags below follow it. North Dakota's entry, America/North_Dakota/Center,
+# has kept Central time since 1992, the time of Bismarck. Indianapolis has kept daylight
+# saving time since 2006, and Open States' Indiana sessions begin in 2009
+# (openstates-scrapers, scrapers/in/__init__.py, read 2026-12-13).
+_STATES: dict[str, tuple[str, int, bool]] = {
+    "AK": ("Alaska", -9, True),
+    "AL": ("Alabama", -6, True),
+    "AR": ("Arkansas", -6, True),
+    "AZ": ("Arizona", -7, False),
+    "CA": ("California", -8, True),
+    "CO": ("Colorado", -7, True),
+    "CT": ("Connecticut", -5, True),
+    "DC": ("District of Columbia", -5, True),
+    "DE": ("Delaware", -5, True),
+    "FL": ("Florida", -5, True),
+    "GA": ("Georgia", -5, True),
+    "HI": ("Hawaii", -10, False),
+    "IA": ("Iowa", -6, True),
+    "ID": ("Idaho", -7, True),
+    "IL": ("Illinois", -6, True),
+    "IN": ("Indiana", -5, True),
+    "KS": ("Kansas", -6, True),
+    "KY": ("Kentucky", -5, True),
+    "LA": ("Louisiana", -6, True),
+    "MA": ("Massachusetts", -5, True),
+    "MD": ("Maryland", -5, True),
+    "ME": ("Maine", -5, True),
+    "MI": ("Michigan", -5, True),
+    "MN": ("Minnesota", -6, True),
+    "MO": ("Missouri", -6, True),
+    "MS": ("Mississippi", -6, True),
+    "MT": ("Montana", -7, True),
+    "NC": ("North Carolina", -5, True),
+    "ND": ("North Dakota", -6, True),
+    "NE": ("Nebraska", -6, True),
+    "NH": ("New Hampshire", -5, True),
+    "NJ": ("New Jersey", -5, True),
+    "NM": ("New Mexico", -7, True),
+    "NV": ("Nevada", -8, True),
+    "NY": ("New York", -5, True),
+    "OH": ("Ohio", -5, True),
+    "OK": ("Oklahoma", -6, True),
+    "OR": ("Oregon", -8, True),
+    "PA": ("Pennsylvania", -5, True),
+    "PR": ("Puerto Rico", -4, False),
+    "RI": ("Rhode Island", -5, True),
+    "SC": ("South Carolina", -5, True),
+    "SD": ("South Dakota", -6, True),
+    "TN": ("Tennessee", -6, True),
+    "TX": ("Texas", -6, True),
+    "UT": ("Utah", -7, True),
+    "VA": ("Virginia", -5, True),
+    "VT": ("Vermont", -5, True),
+    "WA": ("Washington", -8, True),
+    "WI": ("Wisconsin", -6, True),
+    "WV": ("West Virginia", -5, True),
+    "WY": ("Wyoming", -7, True),
+}
+# official: openstates-core, openstates/metadata/data/dc.py and pr.py (read 2026-12-13)
+# name these two legislatures.
+_BODIES = {
+    "DC": ("the District of Columbia", "the Council of the District of Columbia"),
+    "PR": ("Puerto Rico", "the Legislative Assembly of Puerto Rico"),
+}
+STATES: dict[str, Legislature] = {
+    code: Legislature(name, *_BODIES.get(code, (name, f"the {name} legislature")), offset, dst)
+    for code, (name, offset, dst) in _STATES.items()
+}
+
+
+def jurisdiction_id(state: str) -> str:
+    """The Open Civic Data id that Open States gives a state's jurisdiction."""
+    # official: abbr_to_jid in utils/common.py of openstates/openstates.org, the code of
+    # open.pluralpolicy.com (read 2026-12-13): state:<code> for a state, district:dc for the
+    # District of Columbia, and territory:pr for Puerto Rico. docs.openstates.org does not
+    # spell the ids out.
+    kind = {"DC": "district", "PR": "territory"}.get(state, "state")
+    return f"ocd-jurisdiction/country:us/{kind}:{state.lower()}/government"
+
 
 _API_KEY = re.compile(r"[A-Za-z0-9_-]{1,128}")
-_SESSION = re.compile(r"[0-9]{8}( Special Session [0-9]{1,2})?")
-_BILL = re.compile(r"(AB|SB|ACA|SCA|AJR|SJR|ACR|SCR|HR|SR)\s*0*([1-9][0-9]{0,4})", re.IGNORECASE)
-# The measure types the Legislature numbers: Assembly and Senate bills, constitutional
-# amendments, joint, concurrent, and house resolutions. checked 2026-11-27: "SB 79" and
-# "AB 1" returned bills; Open States stores the identifier with one space.
-_STORED_BILL = re.compile(r"(AB|SB|ACA|SCA|AJR|SJR|ACR|SCR|HR|SR) [1-9][0-9]{0,4}")
+_STATE_CODE = re.compile(r"[A-Za-z]{2}")
+_CA_SESSION = re.compile(r"[0-9]{8}( Special Session [0-9]{1,2})?")
+_SESSION = re.compile(r"[0-9A-Za-z](?:[0-9A-Za-z .,_()-]{0,38}[0-9A-Za-z)])?")
+# official: docs.openstates.org/data/session-naming: each state names its own sessions,
+# short and preferably without spaces. Only a session Open States lists for the state is
+# ever sent.
+_CA_BILL = re.compile(r"(AB|SB|ACA|SCA|AJR|SJR|ACR|SCR|HR|SR)\s*0*([1-9][0-9]{0,4})", re.IGNORECASE)
+# The measure types the California Legislature numbers: Assembly and Senate bills,
+# constitutional amendments, joint, concurrent, and house resolutions. checked 2026-11-27:
+# "SB 79" and "AB 1" returned bills; Open States stores the identifier with one space.
+_CA_STORED_BILL = re.compile(r"(AB|SB|ACA|SCA|AJR|SJR|ACR|SCR|HR|SR) [1-9][0-9]{0,4}")
 # checked 2026-11-27: regular and special session bills alike, such as AB 906 and, in
 # 20232024 Special Session 1, AB 1.
+_BILL = re.compile(r"[A-Za-z]{1,10} ?[0-9A-Za-z][0-9A-Za-z-]{0,13}(?: [0-9A-Za-z-]{1,14}){0,4}")
+# A measure number elsewhere: letters, then a number, as in HB 1, or letters alone after a
+# joint resolution's letters, as in Michigan's HJR A.
+_STORED_BILL = re.compile(r"[A-Za-z0-9][A-Za-z0-9.()/'-]*(?: [A-Za-z0-9.()/'-]+){0,7}")
+_OPEN_STATES_BILL = re.compile(r"([A-Z]*)\s*0*([-\d]+)")
+_OPEN_STATES_JOINT = re.compile(r"(SJR|HJR)\s*([A-Z]+)\s*$")
+# official: fix_bill_id in openstates-core, openstates/utils/transformers.py (read
+# 2026-12-13). Open States rewrites every bill identifier this way when it imports a bill,
+# and the API rewrites a requested number the same way before it compares.
 _PERSON_ID = re.compile(r"ocd-person/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _BILL_ID = re.compile(r"ocd-bill/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _SPONSOR = re.compile(r"[^\W\d_][^\W\d_ .'’-]*(?:[ .'’-]+[^\W\d_]+)*\.?")
+_DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+_SECRET_QUERY = re.compile(r"(?:^|[&;])(?:api[_-]?key|key|token|access[_-]?token)=", re.IGNORECASE)
+_API_NOTE = re.compile(r"\bapi\b", re.IGNORECASE)
 _LEGINFO = "leginfo.legislature.ca.gov"
 _OPENSTATES_PAGES = frozenset({"openstates.org", "open.pluralpolicy.com"})
+_OPENSTATES_DOMAINS = ("openstates.org", "pluralpolicy.com")
 _UNSAFE = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})
 _JOINERS = "\u200c\u200d"
 _LINK_BREAKERS = frozenset("()[]<>\"'`\\ ")
@@ -83,7 +204,7 @@ SEARCH_FIELDS = (
     "latest_action_date",
     "latest_action_description",
     "latest_passage_date",
-    "leginfo_url",
+    "legislature_url",
     "openstates_url",
     "openstates_id",
 )
@@ -103,20 +224,10 @@ BILL_FIELDS = (
     "sponsors",
     "actions",
     "votes",
-    "leginfo_url",
+    "legislature_url",
     "openstates_url",
     "openstates_id",
     "openstates_updated_at",
-)
-
-SEARCH_GRAIN = (
-    "One California bill or resolution in one legislative session. The same number recurs in "
-    "other sessions as a different measure."
-)
-BILL_GRAIN = (
-    "One California bill or resolution in one legislative session, with its authors, every "
-    "recorded action, each roll call with how each member voted, and the Legislature's "
-    "current text when its page can be read."
 )
 
 BILL_TEXT_WARNING = (
@@ -132,25 +243,21 @@ BILL_TEXT_RULE = (
     "actions, or votes."
 )
 
-COMPILER_WARNING = (
-    "Open States, a project of Plural, compiles these records from the California "
-    "Legislature's own data; the Legislature's site, leginfo.legislature.ca.gov, is the record. "
-    "Open States can lag it, so confirm a bill's current status and any vote you report on "
-    "leginfo_url."
-)
-# official: docs.openstates.org/api-v3 and open.pluralpolicy.com/data; checked 2026-11-27:
-# every bill's sources named a leginfo.legislature.ca.gov page.
 SEARCH_WORDS_WARNING = (
     "text is matched against Open States' own search index of each bill, whose fields Open "
     "States does not document, so a match does not show what a bill does; read the bill "
-    "before you count it. Text that looks like a bill number, such as SB 79, is matched as "
-    "that number instead."
+    "before you count it. Text that looks like a bill number, such as SB 79 or HB 1, is "
+    "matched as that number instead."
 )
 # checked 2026-11-27: q "SB 79" returned SB 79 of three sessions first, 15 matches in all.
+# official: openstates/api-v3, api/bills.py (read 2026-12-13): text that starts with up to
+# three letters and a number is compared with bill numbers, for every state.
 SPONSOR_WARNING = (
-    "sponsor matches the name the Legislature prints on a bill, compared exactly, such as "
-    "Wiener, and two members can share one."
+    "sponsor is compared exactly with each sponsor's name as Open States recorded it from "
+    "the legislature, and two members can share one name."
 )
+# official: openstates/api-v3, api/bills.py (read 2026-12-13): the name must equal the
+# sponsorship's name.
 ROLE_WARNING = (
     "With role any, a match includes bills the member coauthored; with role author, only "
     "bills the member authored."
@@ -158,6 +265,10 @@ ROLE_WARNING = (
 # checked 2026-11-27: sponsor Wiener matched 196 bills of 2025-2026, and 59 with
 # sponsor_classification author; SB 79's sponsorships were Wiener (author), Wicks (principal
 # coauthor), Haney and Lee (coauthor), each named by surname.
+SPONSORSHIP_WARNING = (
+    "A sponsor match counts every sponsorship Open States records for the member, as the "
+    "bill's lead sponsor or as a cosponsor."
+)
 ACTION_SINCE_WARNING = (
     "action_since keeps bills whose latest action falls on or after that date. It has no end "
     "date, so a bill matches when any action came later than the period asked about; read "
@@ -165,28 +276,74 @@ ACTION_SINCE_WARNING = (
 )
 ORDER_WARNING = "Rows come with the most recent latest action first."
 VOTE_OPTION_WARNING = (
-    "In each roll call, option other counts members who did not vote yes or no, which the "
-    "Legislature records as absent, abstaining, or not voting. Report the tally from counts "
-    "and check the Legislature's vote page, the vote's source_url, before quoting it."
+    "In each roll call, counts uses Open States' options: yes, no, absent, abstain, not "
+    "voting, paired, excused, and other. Option other counts members who did not vote yes or "
+    "no and whom Open States did not file under another option. Report the tally from counts "
+    "and check the legislature's vote page, the vote's source_url, before quoting it."
 )
-# checked 2026-11-27: SB 79's roll calls used only the options yes, no, and other.
-DATE_WARNING = (
-    "A roll call's date is the day it took place in California. Check it against the bill's "
-    "actions, which record each floor vote with its tally."
+CALIFORNIA_OTHER_WARNING = (
+    "In California's roll calls, option other covers members absent, abstaining, or not voting."
 )
+# official: VOTE_OPTION_CHOICES in openstates-core, openstates/data/common.py (read
+# 2026-12-13). checked 2026-11-27: SB 79's roll calls used only the options yes, no, and
+# other.
 # checked 2026-11-27: SB 79's committee votes carried midnight Pacific time written in UTC
 # (2025-04-22T07:00:00+00:00), and its Assembly floor vote carried 2025-09-12T01:01:05+00:00,
 # 6:01 p.m. on 2025-09-11 in California, the date of the action "Read third time. Passed.
 # (Ayes 43. Noes 19.)".
 
-OPENSTATES_RULE = (
-    "Name Open States as the compiler and the California Legislature as the source of record, "
-    "give the session with every bill number, and link each bill's leginfo_url when it has one."
-)
-NO_MATCH_RULE = (
-    "NO BILLS MATCHED. Say that Open States returned no California bill for this search. Do "
-    "not say that no such bill exists."
-)
+
+def _date_warning(code: str) -> str:
+    state = STATES[code]
+    return (
+        f"A roll call's date is the day it took place in {state.place}, by local time where "
+        "the legislature meets. Check it against the bill's actions"
+        + (", which record each floor vote with its tally." if code == "CA" else ".")
+    )
+
+
+def _compiler_warning(code: str) -> str:
+    state = STATES[code]
+    record = (
+        "its site, leginfo.legislature.ca.gov, is the record"
+        if code == "CA"
+        else "the legislature's own record is the source of record"
+    )
+    return (
+        f"Open States, a project of Plural, compiles these records from {state.body}'s own "
+        f"data; {record}. Open States can lag it, so confirm a bill's current status and any "
+        "vote you report on the legislature's page, legislature_url."
+    )
+
+
+def _openstates_rule(code: str) -> str:
+    return (
+        f"Name Open States as the compiler and {STATES[code].body} as the source of record, "
+        "give the session with every bill number, and link each bill's legislature_url. When "
+        "a bill has none, link its openstates_url and say that Open States gave no link to "
+        "the legislature's page."
+    )
+
+
+def _no_match_rule(code: str) -> str:
+    return (
+        f"NO BILLS MATCHED. Say that Open States returned no {STATES[code].name} bill for this "
+        "search. Do not say that no such bill exists."
+    )
+
+
+def _no_text_warning(code: str) -> str:
+    return (
+        f"This tool offers no bill text for {STATES[code].place}, so bill_text and its fields "
+        "are null. For the text, open the legislature's page, legislature_url."
+    )
+
+
+def _no_text_rule(code: str) -> str:
+    return (
+        f"Say that this tool offers no bill text for {STATES[code].place}, and do not infer "
+        "what a bill says from its title, actions, or votes."
+    )
 
 
 def _invalid(argument: str, message: str) -> SourceQueryError:
@@ -209,25 +366,67 @@ def _plain(value: Any, argument: str, limit: int) -> str | None:
     return text
 
 
-def validate_bill(value: Any) -> str:
+def validate_state(value: Any) -> str:
+    """The state's two-letter postal code in capitals, or raise."""
+    text = value.strip() if isinstance(value, str) and len(value) <= MAX_STATE_LENGTH else ""
+    code = text.upper() if _STATE_CODE.fullmatch(text) else ""
+    if code not in STATES:
+        raise _invalid(
+            "state",
+            "Give state as the two-letter postal code of a state, DC, or Puerto Rico: "
+            + ", ".join(STATES)
+            + ".",
+        )
+    return code
+
+
+def _open_states_number(text: str) -> str:
+    """A bill number written the way Open States stores and compares it."""
+    text = text.upper()
+    if _OPEN_STATES_JOINT.match(text):
+        return _OPEN_STATES_JOINT.sub(r"\1 \2", text, count=1).strip()
+    return _OPEN_STATES_BILL.sub(r"\1 \2", text, count=1).strip()
+
+
+def validate_bill(value: Any, state: str) -> str:
     """The bill number as Open States stores it, such as SB 79, or raise."""
-    text = _plain(value, "bill", 12)
-    match = _BILL.fullmatch(text) if text else None
-    if match is None:
+    text = _plain(value, "bill", MAX_BILL_LENGTH)
+    if state == "CA":
+        match = _CA_BILL.fullmatch(text) if text else None
+        if match is None:
+            raise _invalid(
+                "bill",
+                "Give bill as a California measure number, such as SB 79, AB 1, or ACA 13.",
+            )
+        return f"{match.group(1).upper()} {int(match.group(2))}"
+    number = _open_states_number(text) if text and _BILL.fullmatch(text) else ""
+    if not _STORED_BILL.fullmatch(number) or not (
+        any(c.isdigit() for c in number) or _OPEN_STATES_JOINT.fullmatch(number)
+    ):
         raise _invalid(
             "bill",
-            "Give bill as a California measure number, such as SB 79, AB 1, or ACA 13.",
+            f"Give bill as a {STATES[state].name} measure number: its letters and then its "
+            "number, such as HB 1 or SB 12.",
         )
-    return f"{match.group(1).upper()} {int(match.group(2))}"
+    return number
 
 
-def validate_session(value: Any) -> str | None:
-    text = _plain(value, "session", 30)
-    if text is not None and not _SESSION.fullmatch(text):
+def validate_session(value: Any, state: str) -> str | None:
+    text = _plain(value, "session", 40)
+    if text is None:
+        return None
+    if state == "CA":
+        if not _CA_SESSION.fullmatch(text):
+            raise _invalid(
+                "session",
+                "Give session as Open States names it, such as 20252026 for the 2025-2026 "
+                "Regular Session or 20252026 Special Session 1.",
+            )
+    elif not _SESSION.fullmatch(text):
         raise _invalid(
             "session",
-            "Give session as Open States names it, such as 20252026 for the 2025-2026 "
-            "Regular Session or 20252026 Special Session 1.",
+            f"Give session as Open States names it for {STATES[state].place}, or leave it out "
+            "for the current session; an unknown session gets a list of recent ones.",
         )
     return text
 
@@ -239,8 +438,8 @@ def validate_sponsor(value: Any) -> str | None:
     if not _SPONSOR.fullmatch(text):
         raise _invalid(
             "sponsor",
-            "Give sponsor as the member's name as the Legislature prints it on bills, such as "
-            "Wiener, or as an Open States person id (ocd-person/...).",
+            "Give sponsor as the member's name as the legislature prints it on bills, such as "
+            "Wiener in California, or as an Open States person id (ocd-person/...).",
         )
     return text
 
@@ -258,6 +457,10 @@ def validate_date(argument: str, value: Any) -> date | None:
     if not date(1990, 1, 1) <= day <= date(2100, 12, 31):
         raise _invalid(argument, f"Give {argument} between 1990-01-01 and 2100-12-31.")
     return day
+
+
+def _session_pattern(state: str) -> re.Pattern[str]:
+    return _CA_SESSION if state == "CA" else _SESSION
 
 
 def _schema_hash(kind: str, fields: tuple[str, ...]) -> str:
@@ -279,26 +482,42 @@ def _nth_sunday(year: int, month: int, nth: int) -> date:
     return first + timedelta(days=(6 - first.weekday()) % 7 + 7 * (nth - 1))
 
 
-def _california_date(moment: datetime) -> date:
-    """The date in California of a moment, by the United States daylight saving rules.
+def _local_date(moment: datetime, state: str) -> date:
+    """The date of a moment where a state's legislature meets."""
+    utc = moment.astimezone(UTC)
+    return (utc + _utc_offset(utc, state)).date()
 
-    Pacific daylight time runs from 2 a.m. on the second Sunday of March to 2 a.m. on the
-    first Sunday of November since 2007, and from the first Sunday of April to the last
-    Sunday of October before then. Written out here so the server needs no time zone
-    database, which some of the systems it runs on lack.
+
+def _utc_offset(moment: datetime, state: str) -> timedelta:
+    """The offset from UTC of the clock where a state's legislature meets, at a moment.
+
+    Daylight time runs from 2 a.m. on the second Sunday of March to 2 a.m. on the first
+    Sunday of November since 2007, and from the first Sunday of April to the last Sunday of
+    October before then, where the legislature's seat keeps it. Written out here so the
+    server needs no time zone database, which some of the systems it runs on lack.
     """
-    year = moment.astimezone(UTC).year
-    if year >= 2007:
-        begins, ends = _nth_sunday(year, 3, 2), _nth_sunday(year, 11, 1)
-    else:
-        begins = _nth_sunday(year, 4, 1)
-        ends = _nth_sunday(year, 10, 5)
-        if ends.month != 10:
-            ends -= timedelta(days=7)
-    start = datetime(begins.year, begins.month, begins.day, 10, tzinfo=UTC)  # 2 a.m. PST
-    stop = datetime(ends.year, ends.month, ends.day, 9, tzinfo=UTC)  # 2 a.m. PDT
-    offset = -7 if start <= moment < stop else -8
-    return (moment.astimezone(UTC) + timedelta(hours=offset)).date()
+    legislature = STATES[state]
+    utc = moment.astimezone(UTC)
+    offset = legislature.utc_offset
+    if legislature.dst:
+        year = utc.year
+        if year >= 2007:
+            begins, ends = _nth_sunday(year, 3, 2), _nth_sunday(year, 11, 1)
+        else:
+            begins = _nth_sunday(year, 4, 1)
+            ends = _nth_sunday(year, 10, 5)
+            if ends.month != 10:
+                ends -= timedelta(days=7)
+        # 2 a.m. standard time, and 2 a.m. daylight time, written in UTC.
+        start = datetime(begins.year, begins.month, begins.day, tzinfo=UTC) + timedelta(
+            hours=2 - legislature.utc_offset
+        )
+        stop = datetime(ends.year, ends.month, ends.day, tzinfo=UTC) + timedelta(
+            hours=1 - legislature.utc_offset
+        )
+        if start <= utc < stop:
+            offset += 1
+    return timedelta(hours=offset)
 
 
 def _moment(value: Any) -> datetime | None:
@@ -310,6 +529,27 @@ def _moment(value: Any) -> datetime | None:
     except ValueError:
         return None
     return moment if moment.tzinfo is not None else None
+
+
+# New York's roll calls carry a bare date, YYYY-MM-DD (openstates-scrapers,
+# scrapers/ny/bills.py, read 2026-12-13); California's carry a time with an offset.
+def _vote_day(value: Any, state: str) -> tuple[str, str] | None:
+    """A roll call's date where the legislature meets and a key that orders roll calls, or
+    None.
+
+    A time with an offset is moved to the legislature's clock. A bare date, or a time without
+    an offset, is already the legislature's own record of the day and is kept as given.
+    """
+    moment = _moment(value)
+    if moment is not None:
+        return _local_date(moment, state).isoformat(), moment.astimezone(UTC).isoformat()
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        recorded = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return recorded.date().isoformat(), ""
 
 
 def _timestamp(value: Any) -> str | None:
@@ -328,8 +568,9 @@ def _day(value: Any) -> str | None:
         return None
 
 
-def _link(value: Any, hosts: frozenset[str] | set[str]) -> str | None:
-    """A plain web address on one of the named hosts, or None."""
+def _link(value: Any, hosts: frozenset[str] | set[str] | None) -> str | None:
+    """A plain web address on one of the named hosts, or on any named domain when hosts is
+    None, or None."""
     if (
         not isinstance(value, str)
         or len(value) > 500
@@ -342,9 +583,10 @@ def _link(value: Any, hosts: frozenset[str] | set[str]) -> str | None:
         port = parts.port
     except ValueError:
         return None
+    host = parts.hostname or ""
     if (
         parts.scheme not in {"http", "https"}
-        or (parts.hostname or "") not in hosts
+        or (host not in hosts if hosts is not None else not _DOMAIN.fullmatch(host))
         or port is not None
         or parts.username is not None
     ):
@@ -352,11 +594,44 @@ def _link(value: Any, hosts: frozenset[str] | set[str]) -> str | None:
     return value
 
 
-def _leginfo(sources: Any) -> str | None:
+# official: docs.openstates.org/api-v2/types: a bill's sources are the URLs Open States used
+# in compiling it. checked 2026-11-27: every California bill's sources named a
+# leginfo.legislature.ca.gov page.
+def _legislature_page(source: Any, state: str) -> str | None:
+    """The legislature's own page in one of a record's sources, or None.
+
+    For California only leginfo.legislature.ca.gov counts. Elsewhere any web page counts
+    except Open States' own pages and data interfaces: some states' sources list an
+    interface address before the bill page, such as New York's Open Legislation API and
+    Georgia's, which needs a token (openstates-scrapers, scrapers/ny/bills.py and
+    scrapers/ga/bills.py, read 2026-12-13).
+    """
+    if not isinstance(source, dict):
+        return None
+    if state == "CA":
+        return _link(source.get("url"), {_LEGINFO})
+    link = _link(source.get("url"), None)
+    if link is None:
+        return None
+    parts = urlsplit(link)
+    host = parts.hostname or ""
+    note = source.get("note")
+    if (
+        any(host == domain or host.endswith(f".{domain}") for domain in _OPENSTATES_DOMAINS)
+        or host.startswith("api.")
+        or "api" in {segment.lower() for segment in parts.path.split("/")}
+        or (isinstance(note, str) and _API_NOTE.search(note) is not None)
+        or _SECRET_QUERY.search(parts.query) is not None
+    ):
+        return None
+    return link
+
+
+def _record_page(sources: Any, state: str) -> str | None:
     if not isinstance(sources, list):
         return None
     for source in sources:
-        link = _link(source.get("url") if isinstance(source, dict) else None, {_LEGINFO})
+        link = _legislature_page(source, state)
         if link is not None:
             return link
     return None
@@ -371,7 +646,7 @@ def _person_id(person: Any) -> str | None:
     return value if isinstance(value, str) and _PERSON_ID.fullmatch(value) else None
 
 
-def _bill_core(record: Any) -> dict[str, Any]:
+def _bill_core(record: Any, state: str) -> dict[str, Any]:
     """The fields a search row and a bill share, or raise SourceError."""
     if not isinstance(record, dict):
         raise SourceError(f"The {SOURCE_NAME} returned a bill that is not an object")
@@ -379,16 +654,21 @@ def _bill_core(record: Any) -> dict[str, Any]:
     bill_id = record.get("id")
     session = record.get("session")
     jurisdiction = record.get("jurisdiction")
+    stored = _CA_STORED_BILL if state == "CA" else _STORED_BILL
     if (
         not isinstance(identifier, str)
-        or _STORED_BILL.fullmatch(identifier) is None
+        or len(identifier) > 40
+        or stored.fullmatch(identifier) is None
         or not isinstance(bill_id, str)
         or _BILL_ID.fullmatch(bill_id) is None
         or not isinstance(session, str)
-        or _SESSION.fullmatch(session) is None
+        or _session_pattern(state).fullmatch(session) is None
         or (
             jurisdiction is not None
-            and (not isinstance(jurisdiction, dict) or jurisdiction.get("id") != JURISDICTION_ID)
+            and (
+                not isinstance(jurisdiction, dict)
+                or jurisdiction.get("id") != jurisdiction_id(state)
+            )
         )
     ):
         raise SourceError(f"The {SOURCE_NAME} returned a bill without valid identifiers")
@@ -401,7 +681,7 @@ def _bill_core(record: Any) -> dict[str, Any]:
         "latest_action_date": _day(record.get("latest_action_date")),
         "latest_action_description": _text(record.get("latest_action_description")),
         "latest_passage_date": _day(record.get("latest_passage_date")),
-        "leginfo_url": _leginfo(record.get("sources")),
+        "legislature_url": _record_page(record.get("sources"), state),
         "openstates_url": _link(record.get("openstates_url"), _OPENSTATES_PAGES),
         "openstates_id": bill_id,
     }
@@ -457,7 +737,7 @@ def _count(value: Any) -> int:
     return value
 
 
-def _votes(items: Any) -> tuple[list[dict[str, Any]], list[str]]:
+def _votes(items: Any, state: str) -> tuple[list[dict[str, Any]], list[str]]:
     """Each roll call, earliest first, and the roll calls whose member list disagrees with
     the tally."""
     if not isinstance(items, list):
@@ -465,12 +745,12 @@ def _votes(items: Any) -> tuple[list[dict[str, Any]], list[str]]:
     votes = []
     disagree = []
     for item in items:
-        moment = _moment(item.get("start_date")) if isinstance(item, dict) else None
+        when = _vote_day(item.get("start_date"), state) if isinstance(item, dict) else None
         counts = item.get("counts") if isinstance(item, dict) else None
         members = item.get("votes") if isinstance(item, dict) else None
-        if moment is None or not isinstance(counts, list) or not isinstance(members, list):
+        if when is None or not isinstance(counts, list) or not isinstance(members, list):
             raise SourceError(f"The {SOURCE_NAME} returned a malformed vote")
-        day = _california_date(moment).isoformat()
+        day = when[0]
         tally: dict[str, int] = {}
         for count in counts:
             option = _text(count.get("option")) if isinstance(count, dict) else None
@@ -494,17 +774,17 @@ def _votes(items: Any) -> tuple[list[dict[str, Any]], list[str]]:
             disagree.append(f"{day} {chamber or ''} {(motion or '')[:80]}".strip())
         votes.append(
             {
-                "moment": moment,
+                "order": when,
                 "date": day,
                 "chamber": chamber,
                 "motion": motion,
                 "result": _text(item.get("result")),
                 "counts": tally,
                 "members": member_rows,
-                "source_url": _leginfo(item.get("sources")),
+                "source_url": _record_page(item.get("sources"), state),
             }
         )
-    votes.sort(key=lambda vote: vote.pop("moment"))
+    votes.sort(key=lambda vote: vote.pop("order"))
     return votes, disagree
 
 
@@ -547,7 +827,7 @@ class _KeyedClient(FixedHostClient):
 
 
 class OpenStates:
-    """Search and read California bills through the Open States API."""
+    """Search and read state legislatures' bills through the Open States API."""
 
     host = OPENSTATES_HOST
 
@@ -574,7 +854,7 @@ class OpenStates:
         self._bill_text = bill_text or CaliforniaBillText()
         self._clock = clock
         self._today = today
-        self._jurisdiction: tuple[float, list[dict[str, Any]], str | None] | None = None
+        self._jurisdictions: dict[str, tuple[float, list[dict[str, Any]], str | None]] = {}
         self._sent: deque[float] = deque()
         self._lock = asyncio.Lock()
 
@@ -655,27 +935,29 @@ class OpenStates:
             public_message=public,
         )
 
-    async def _sessions(self) -> tuple[list[dict[str, Any]], str | None]:
-        """California's sessions and the time Open States last updated a California bill,
-        read at most once every six hours per process."""
+    async def _sessions(self, state: str) -> tuple[list[dict[str, Any]], str | None]:
+        """A state's sessions and the time Open States last updated one of its bills, read
+        at most once every six hours per state and process."""
+        jid = jurisdiction_id(state)
+        name = STATES[state].name
         async with self._lock:
             now = self._clock()
-            if self._jurisdiction is not None and now - self._jurisdiction[0] < (
-                JURISDICTION_CACHE_SECONDS
-            ):
-                return self._jurisdiction[1], self._jurisdiction[2]
+            cached = self._jurisdictions.get(state)
+            if cached is not None and now - cached[0] < JURISDICTION_CACHE_SECONDS:
+                return cached[1], cached[2]
             payload = await self._get(
-                f"/jurisdictions/{JURISDICTION_ID}",
+                f"/jurisdictions/{jid}",
                 [("include", "legislative_sessions")],
-                what="record for California",
+                what=f"record for {STATES[state].place}",
             )
             items = payload.get("legislative_sessions")
-            if payload.get("id") != JURISDICTION_ID or not isinstance(items, list):
+            if payload.get("id") != jid or not isinstance(items, list):
                 raise SourceError(f"The {SOURCE_NAME} returned a malformed jurisdiction")
+            pattern = _session_pattern(state)
             sessions = []
             for item in items:
                 identifier = item.get("identifier") if isinstance(item, dict) else None
-                if not isinstance(identifier, str) or not _SESSION.fullmatch(identifier):
+                if not isinstance(identifier, str) or not pattern.fullmatch(identifier):
                     continue
                 sessions.append(
                     {
@@ -687,33 +969,46 @@ class OpenStates:
                     }
                 )
             if not sessions:
-                raise SourceError(f"The {SOURCE_NAME} listed no California sessions")
+                raise SourceError(f"The {SOURCE_NAME} listed no {name} sessions")
             updated_at = _timestamp(payload.get("latest_bill_update"))
-            self._jurisdiction = (now, sessions, updated_at)
+            self._jurisdictions[state] = (now, sessions, updated_at)
             return sessions, updated_at
 
-    def _pick_session(self, sessions: list[dict[str, Any]], asked: str | None) -> dict[str, Any]:
+    def _pick_session(
+        self, sessions: list[dict[str, Any]], asked: str | None, state: str
+    ) -> dict[str, Any]:
+        recent = "; ".join(
+            session["identifier"]
+            for _, session in sorted(
+                enumerate(sessions),
+                key=lambda pair: (pair[1]["start_date"] or "", pair[0]),
+                reverse=True,
+            )[:5]
+        )
         if asked is not None:
             for session in sessions:
                 if session["identifier"] == asked:
                     return session
-            newest = sorted(sessions, key=lambda s: s["start_date"] or "", reverse=True)[:5]
             raise _invalid(
                 "session",
-                f"Open States lists no California session {asked}. Recent sessions: "
-                + "; ".join(s["identifier"] for s in newest)
-                + ".",
+                f"Open States lists no {STATES[state].name} session {asked}. Recent sessions: "
+                f"{recent}.",
             )
         today = self._today().isoformat()
         started = [s for s in sessions if s["start_date"] and s["start_date"] <= today]
         if not started:
-            raise SourceError(f"The {SOURCE_NAME} listed no California session under way")
+            raise _invalid(
+                "session",
+                f"Open States dates no {STATES[state].name} session as begun, so give session. "
+                f"Sessions it lists: {recent}.",
+            )
         regular = [s for s in started if s["primary"]] or started
         return max(regular, key=lambda s: s["start_date"])
 
     def search_bills(
         self,
         *,
+        state: str,
         text: str | None = None,
         session: str | None = None,
         sponsor: str | None = None,
@@ -722,26 +1017,38 @@ class OpenStates:
     ) -> PreparedLookup:
         """Validate one bill search without touching the network and return it."""
         self._require_key()
+        code = validate_state(state)
         words = _plain(text, "text", MAX_TEXT_LENGTH)
-        asked = validate_session(session)
+        asked = validate_session(session, code)
         name = validate_sponsor(sponsor)
         if role not in {"any", "author"}:
             raise _invalid("role", "Give role as any or author.")
         if role == "author" and name is None:
             raise _invalid("role", "role author needs a sponsor.")
+        if role == "author" and code != "CA":
+            # Open States records California's authors as author; other states' records
+            # use other roles, such as primary and cosponsor (openstates-scrapers, read
+            # 2026-12-13), so an author filter would match nothing there.
+            raise _invalid(
+                "role",
+                "role author works for California only, where Open States records each "
+                "bill's authors. Other states name sponsor roles differently, so give role any.",
+            )
         since = validate_date("action_since", action_since)
         arguments = {
+            "state": code,
             "text": words,
             "session": asked,
             "sponsor": name,
             "role": role,
             "action_since": since.isoformat() if since else None,
         }
+        legislature = STATES[code]
 
         async def run() -> Lookup:
-            sessions, updated_at = await self._sessions()
-            chosen = self._pick_session(sessions, asked)
-            params = [("jurisdiction", JURISDICTION_ID), ("session", chosen["identifier"])]
+            sessions, updated_at = await self._sessions(code)
+            chosen = self._pick_session(sessions, asked, code)
+            params = [("jurisdiction", jurisdiction_id(code)), ("session", chosen["identifier"])]
             if words:
                 params.append(("q", words))
             if name:
@@ -771,7 +1078,7 @@ class OpenStates:
                 raise SourceError(f"The {SOURCE_NAME} returned a search that does not add up")
             rows = []
             for record in results:
-                row = _bill_core(record)
+                row = _bill_core(record, code)
                 if row["session"] != chosen["identifier"]:
                     raise SourceError(f"The {SOURCE_NAME} returned a bill of another session")
                 rows.append({field: row[field] for field in SEARCH_FIELDS})
@@ -788,22 +1095,29 @@ class OpenStates:
                 warnings.append(
                     f"No session was given, so this searched {chosen['identifier']} "
                     f"({chosen['name'] or 'its current session'}), the newest regular "
-                    "session that Open States lists as begun."
+                    f"session of {legislature.place} that Open States lists as begun."
+                )
+            unlinked = [row["identifier"] for row in rows if row["legislature_url"] is None]
+            if unlinked:
+                warnings.append(
+                    f"Open States gave no link to the legislature's page for {len(unlinked)} "
+                    f"of these {len(rows)} bills ({', '.join(unlinked)}); link each one's "
+                    "Open States page, openstates_url, and say so."
                 )
             if words:
                 warnings.append(SEARCH_WORDS_WARNING)
             if name and not _PERSON_ID.fullmatch(name):
                 warnings.append(SPONSOR_WARNING)
             if name:
-                warnings.append(ROLE_WARNING)
+                warnings.append(ROLE_WARNING if code == "CA" else SPONSORSHIP_WARNING)
             if since:
                 warnings.append(ACTION_SINCE_WARNING)
-            warnings += [ORDER_WARNING, COMPILER_WARNING]
+            warnings += [ORDER_WARNING, _compiler_warning(code)]
             result = SourceQueryResult(
-                dataset_id=f"openstates/ca/bills/{chosen['identifier']}",
+                dataset_id=f"openstates/{code.lower()}/bills/{chosen['identifier']}",
                 dataset_name=(
-                    f"California bills, {chosen['name'] or chosen['identifier']}, from Open "
-                    f"States: {total} match"
+                    f"{legislature.name} bills, {chosen['name'] or chosen['identifier']}, from "
+                    f"Open States: {total} match"
                 ),
                 domain=OPENSTATES_HOST,
                 source_url=DOCS_URL,
@@ -819,25 +1133,34 @@ class OpenStates:
             )
             return Lookup(
                 result=result,
-                row_grain=SEARCH_GRAIN,
+                row_grain=(
+                    f"One {legislature.name} bill or resolution in one legislative session. "
+                    "The same number recurs in other sessions as a different measure."
+                ),
                 warnings=warnings,
-                rules=([NO_MATCH_RULE] if total == 0 else []) + [OPENSTATES_RULE],
+                rules=([_no_match_rule(code)] if total == 0 else []) + [_openstates_rule(code)],
                 escalations=["NO_BILLS_MATCHED"] if total == 0 else [],
             )
 
         return PreparedLookup(host=OPENSTATES_HOST, arguments=arguments, run=run)
 
-    def get_bill(self, *, bill: str, session: str | None = None) -> PreparedLookup:
+    def get_bill(self, *, state: str, bill: str, session: str | None = None) -> PreparedLookup:
         """Validate one bill read without touching the network and return it."""
         self._require_key()
-        number = validate_bill(bill)
-        asked = validate_session(session)
-        arguments = {"bill": number, "session": asked}
+        code = validate_state(state)
+        number = validate_bill(bill, code)
+        asked = validate_session(session, code)
+        arguments = {"state": code, "bill": number, "session": asked}
+        legislature = STATES[code]
+        california = code == "CA"
 
         async def run() -> Lookup:
-            sessions, updated_at = await self._sessions()
-            chosen = self._pick_session(sessions, asked)
-            path = f"/bills/ca/{quote(chosen['identifier'], safe='')}/{quote(number, safe='')}"
+            sessions, updated_at = await self._sessions(code)
+            chosen = self._pick_session(sessions, asked, code)
+            path = (
+                f"/bills/{code.lower()}/{quote(chosen['identifier'], safe='')}/"
+                f"{quote(number, safe='')}"
+            )
             params = [
                 ("include", "sponsorships"),
                 ("include", "actions"),
@@ -855,16 +1178,16 @@ class OpenStates:
                     argument="bill",
                     http_status=404,
                     public_message=(
-                        f"Open States has no California bill {number} in session "
+                        f"Open States has no {legislature.name} bill {number} in session "
                         f"{chosen['identifier']}."
                     ),
                 ) from exc
-            row = _bill_core(record)
+            row = _bill_core(record, code)
             if row["identifier"] != number or row["session"] != chosen["identifier"]:
                 raise SourceError(f"The {SOURCE_NAME} returned a different bill")
             row["sponsors"] = _sponsors(record.get("sponsorships"))
             row["actions"] = _actions(record.get("actions"))
-            row["votes"], disagree = _votes(record.get("votes"))
+            row["votes"], disagree = _votes(record.get("votes"), code)
             dropped = _cap_members(row["votes"])
             # Counted after the cap: only member lists this answer holds.
             unmatched = sum(
@@ -873,27 +1196,31 @@ class OpenStates:
                 for member in vote["members"] or []
             )
             row["openstates_updated_at"] = _timestamp(record.get("updated_at"))
-            row["bill_text_url"] = bill_text_url(number, chosen["identifier"])
+            row["bill_text_url"] = (
+                bill_text_url(number, chosen["identifier"]) if california else None
+            )
             row["bill_text"] = None
             row["bill_text_version"] = None
             row["bill_text_retrieved_at"] = None
             text_unread = False
             text_failure = ""
-            try:
-                current = await self._bill_text.read(number, chosen["identifier"])
-            except (SourceError, TimeoutError) as exc:
-                text_unread = True
-                status = getattr(exc, "http_status", None)
-                if status is not None:
-                    text_failure = f" The text page answered HTTP {status}."
-                elif (
-                    isinstance(exc, TimeoutError) or getattr(exc, "code", None) == "SOURCE_TIMEOUT"
-                ):
-                    text_failure = " The text page did not answer within its time budget."
-            else:
-                row["bill_text"] = current.text
-                row["bill_text_version"] = current.version
-                row["bill_text_retrieved_at"] = current.retrieved_at
+            if california:
+                try:
+                    current = await self._bill_text.read(number, chosen["identifier"])
+                except (SourceError, TimeoutError) as exc:
+                    text_unread = True
+                    status = getattr(exc, "http_status", None)
+                    if status is not None:
+                        text_failure = f" The text page answered HTTP {status}."
+                    elif (
+                        isinstance(exc, TimeoutError)
+                        or getattr(exc, "code", None) == "SOURCE_TIMEOUT"
+                    ):
+                        text_failure = " The text page did not answer within its time budget."
+                else:
+                    row["bill_text"] = current.text
+                    row["bill_text_version"] = current.version
+                    row["bill_text_retrieved_at"] = current.retrieved_at
             row = {field: row[field] for field in BILL_FIELDS}
             warnings = []
             if text_unread:
@@ -914,9 +1241,16 @@ class OpenStates:
                 warnings.append(
                     f"No session was given, so this read {number} of {chosen['identifier']} "
                     f"({chosen['name'] or 'its current session'}), the newest regular "
-                    "session that Open States lists as begun. The same number names a "
-                    "different bill in other sessions."
+                    f"session of {legislature.place} that Open States lists as begun. The "
+                    "same number names a different bill in other sessions."
                 )
+            if row["legislature_url"] is None:
+                warnings.append(
+                    "Open States gave no link to the legislature's page for this bill; link "
+                    "its Open States page, openstates_url, and say so."
+                )
+            if not california:
+                warnings.append(_no_text_warning(code))
             if disagree:
                 warnings.append(
                     "In these roll calls the member list does not add up to the tally: "
@@ -926,15 +1260,19 @@ class OpenStates:
             if unmatched:
                 warnings.append(
                     f"{unmatched} member vote{'s are' if unmatched != 1 else ' is'} not tied "
-                    "to an Open States person record; the name given is the one the "
-                    "Legislature printed."
+                    "to an Open States person record; the name given is the one in the "
+                    "legislature's record."
                 )
             if not row["votes"]:
                 warnings.append("Open States holds no roll call for this bill.")
-            warnings += [BILL_TEXT_WARNING, VOTE_OPTION_WARNING, DATE_WARNING, COMPILER_WARNING]
-            result = SourceQueryResult(
-                dataset_id=f"openstates/ca/bills/{chosen['identifier']}/{number}",
-                dataset_name=(
+            if california:
+                warnings.append(BILL_TEXT_WARNING)
+            warnings.append(VOTE_OPTION_WARNING)
+            if california:
+                warnings.append(CALIFORNIA_OTHER_WARNING)
+            warnings += [_date_warning(code), _compiler_warning(code)]
+            if california:
+                dataset_name = (
                     f"California {number} ({chosen['name'] or chosen['identifier']}) from "
                     "Open States"
                     + (
@@ -942,10 +1280,27 @@ class OpenStates:
                         if text_unread
                         else ", with current text from the California Legislature"
                     )
-                ),
+                )
+                source_url = row["legislature_url"] or row["bill_text_url"]
+                query = f"{_API}{path}?{urlencode(params)}; GET {row['bill_text_url']}"
+            else:
+                dataset_name = (
+                    f"{legislature.name} {number} ({chosen['name'] or chosen['identifier']}) "
+                    "from Open States, without bill text"
+                )
+                source_url = row["legislature_url"] or row["openstates_url"] or DOCS_URL
+                query = f"{_API}{path}?{urlencode(params)}"
+            grain = (
+                f"One {legislature.name} bill or resolution in one legislative session, with "
+                "its sponsors, every recorded action, and each roll call with how each member "
+                "voted"
+            )
+            result = SourceQueryResult(
+                dataset_id=f"openstates/{code.lower()}/bills/{chosen['identifier']}/{number}",
+                dataset_name=dataset_name,
                 domain=OPENSTATES_HOST,
-                source_url=row["leginfo_url"] or row["bill_text_url"],
-                query=f"{_API}{path}?{urlencode(params)}; GET {row['bill_text_url']}",
+                source_url=source_url,
+                query=query,
                 query_url=None,
                 rows=[row],
                 returned_row_count=1,
@@ -957,9 +1312,15 @@ class OpenStates:
             )
             return Lookup(
                 result=result,
-                row_grain=BILL_GRAIN,
+                row_grain=grain
+                + (
+                    ", and the Legislature's current text when its page can be read."
+                    if california
+                    else "."
+                ),
                 warnings=warnings,
-                rules=[BILL_TEXT_RULE, OPENSTATES_RULE],
+                rules=[BILL_TEXT_RULE if california else _no_text_rule(code)]
+                + [_openstates_rule(code)],
                 escalations=["CALIFORNIA_BILL_TEXT_UNREAD"] if text_unread else [],
             )
 
