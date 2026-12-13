@@ -253,56 +253,118 @@ def test_muckrock_tools_are_offered_only_when_named(
 LEGISCAN_TOOLS = {"search_congress_bills", "get_congress_bill", "get_bill_text"}
 
 
-def test_legiscan_tools_are_offered_only_when_named_even_with_a_key(
-    local_config_path: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The public deployment offers every tool by default; a key alone must not add these.
-    keyed = create_server(
-        open_settings(local_config_path, tmp_path, legiscan_api_key="Abc123Abc123Abc123")
+LEGISCAN_KEY = "Abc123Abc123Abc123"
+
+
+def public_settings(tmp_path: Path, **overrides) -> RuntimeSettings:
+    """Settings as the hosted server loads them: its own deployment file, over HTTP, with no
+    tools setting."""
+    return RuntimeSettings(
+        config_path=Path(__file__).resolve().parents[1] / "deployments" / "public.yaml",
+        transport="http",
+        host="0.0.0.0",
+        snapshot_backend="local",
+        snapshot_path=tmp_path,
+        **overrides,
     )
-    chosen = create_server(
+
+
+def listed_names(server) -> set[str]:
+    return {tool.name for tool in server._tool_manager.list_tools()}
+
+
+@pytest.mark.parametrize("key", [None, "", "   "])
+def test_a_server_without_a_legiscan_key_offers_no_legiscan_tool(
+    key: str | None, tmp_path: Path
+) -> None:
+    server = create_server(public_settings(tmp_path, legiscan_api_key=key))
+
+    assert listed_names(server) == EXPECTED_TOOLS
+    assert not listed_names(server) & LEGISCAN_TOOLS
+
+
+@pytest.mark.asyncio
+async def test_the_hosted_server_offers_the_legiscan_tools_once_it_has_a_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The public deployment file names a Socrata app token, which the server reads at start.
+    monkeypatch.setenv("OPENCIVICQUERY_SOCRATA_APP_TOKEN", "test-token")
+    server = create_server(public_settings(tmp_path, legiscan_api_key=LEGISCAN_KEY))
+    async with Client(server) as client:
+        listed = {tool.name: tool for tool in (await client.list_tools()).tools}
+
+    assert set(listed) == EXPECTED_TOOLS | LEGISCAN_TOOLS
+    for name in LEGISCAN_TOOLS:
+        assert listed[name].annotations.read_only_hint is True, name
+        assert "user's own" not in listed[name].description, name
+        assert name in server.instructions, name
+    assert LEGISCAN_KEY not in server.instructions
+    assert LEGISCAN_KEY not in json.dumps(
+        [tool.model_dump(mode="json") for tool in listed.values()]
+    )
+
+
+def test_a_tools_setting_still_limits_the_legiscan_tools(
+    local_config_path: Path, tmp_path: Path
+) -> None:
+    others = create_server(
+        open_settings(
+            local_config_path,
+            tmp_path,
+            tools=("search_state_bills", "get_snapshot"),
+            legiscan_api_key=LEGISCAN_KEY,
+        )
+    )
+    one = create_server(
+        open_settings(
+            local_config_path,
+            tmp_path,
+            tools=("get_bill_text", "get_snapshot"),
+            legiscan_api_key=LEGISCAN_KEY,
+        )
+    )
+    # As the Claude Desktop extension sets it once a key in LegiScan's form is entered.
+    desktop = create_server(
         open_settings(
             local_config_path,
             tmp_path,
             transport="stdio",
             tools=(*sorted(LEGISCAN_TOOLS), "get_snapshot"),
+            legiscan_api_key=LEGISCAN_KEY,
         )
     )
 
-    assert not {tool.name for tool in keyed._tool_manager.list_tools()} & LEGISCAN_TOOLS
-    assert {tool.name for tool in chosen._tool_manager.list_tools()} == LEGISCAN_TOOLS | {
-        "get_snapshot"
-    }
-    assert all(name not in keyed.instructions for name in LEGISCAN_TOOLS)
+    assert listed_names(others) == {"search_state_bills", "get_snapshot"}
+    assert listed_names(one) == {"get_bill_text", "get_snapshot"}
+    assert listed_names(desktop) == LEGISCAN_TOOLS | {"get_snapshot"}
+    assert all(name not in others.instructions for name in LEGISCAN_TOOLS)
 
+
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+@pytest.mark.parametrize("name", sorted(LEGISCAN_TOOLS))
+def test_a_server_that_names_a_legiscan_tool_without_a_key_will_not_start(
+    name: str, transport: str, local_config_path: Path, tmp_path: Path
+) -> None:
+    settings = open_settings(
+        local_config_path, tmp_path, transport=transport, tools=(name, "get_snapshot")
+    )
+    with pytest.raises(ConfigurationError, match=f"names {name}, which needs a LegiScan API key"):
+        create_server(settings)
+
+
+def test_the_legiscan_key_comes_from_the_environment_and_stays_out_of_repr(
+    local_config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("OPENCIVICQUERY_CONFIG_PATH", str(local_config_path))
     monkeypatch.setenv("OPENCIVICQUERY_LEGISCAN_API_KEY", "${user_config.legiscan_api_key}")
     assert RuntimeSettings.from_environment().legiscan_api_key is None
-    monkeypatch.setenv("OPENCIVICQUERY_LEGISCAN_API_KEY", "Abc123Abc123Abc123")
+    monkeypatch.setenv("OPENCIVICQUERY_LEGISCAN_API_KEY", "  ")
+    assert RuntimeSettings.from_environment().legiscan_api_key is None
+    monkeypatch.setenv("OPENCIVICQUERY_LEGISCAN_API_KEY", LEGISCAN_KEY)
     settings = RuntimeSettings.from_environment()
     assert settings.legiscan_api_key is not None
-    assert "Abc123Abc123Abc123" not in repr(settings)
-
-
-@pytest.mark.parametrize("name", sorted(LEGISCAN_TOOLS))
-def test_a_server_on_http_will_not_start_with_a_legiscan_tool_named(
-    name: str, tmp_path: Path
-) -> None:
-    # The public deployment's own file, as the hosted server loads it.
-    public = Path(__file__).resolve().parents[1] / "deployments" / "public.yaml"
-    settings = RuntimeSettings(
-        config_path=public,
-        transport="http",
-        host="0.0.0.0",
-        snapshot_backend="local",
-        snapshot_path=tmp_path,
-        tools=(name, "get_snapshot"),
-        legiscan_api_key="Abc123Abc123Abc123",
-    )
-    with pytest.raises(ConfigurationError, match=name):
-        create_server(settings)
+    assert LEGISCAN_KEY not in repr(settings)
+    assert LEGISCAN_KEY not in str(settings.model_dump())
 
 
 def test_the_tools_setting_comes_from_the_environment(

@@ -1,9 +1,10 @@
 """LegiScan API: bills and votes of Congress, and the text of any legislature's bills.
 
 LegiScan LLC compiles the records of Congress and of state legislatures and serves them at
-api.legiscan.com. These tools read it only with the user's own API key: a free Public API
-key is registered for personal, internal, non-commercial use, so the tools are offered only
-where settings.tools names them, and the public deployment never offers them.
+api.legiscan.com. These tools read it with the API key of whoever runs the server: the
+hosted server offers them with its operator's key, which every user of that server shares,
+and a server someone runs for themselves, such as the Claude Desktop extension, offers them
+with that person's own key. A server without a key does not offer them.
 
 LegiScan takes the key only in the query string. It is added to each request at the last
 moment and never enters a query, a URL, a row, a warning, or an error that leaves this
@@ -263,7 +264,7 @@ TEXT_FIELDS = (
 )
 
 NO_KEY_MESSAGE = (
-    "The LegiScan tools need your own LegiScan API key, and this server has none. Get a free "
+    "The LegiScan tools need a LegiScan API key, and this server has none. Get a free "
     f"key on LegiScan's API page, {API_PAGE_URL}, then enter it in the Claude Desktop "
     "extension's settings as LegiScan API key, or set OPENCIVICQUERY_LEGISCAN_API_KEY."
 )

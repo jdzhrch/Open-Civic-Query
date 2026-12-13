@@ -371,7 +371,7 @@ These tools describe coverage of records that the agency entries below point to.
 
 ### LegiScan MCP server (sh-patterson)
 - **Holds:** LegiScan's legislative data for all 50 states and Congress: bills with sponsors, history, and texts; roll call votes with each legislator's position; legislators; and full-text search.
-- **Access:** a connector for AI assistants that runs on the reporter's computer through Node.js. It needs a free LegiScan account and API key; LegiScan's free Public API allows 10,000 queries a month. OpenCivicQuery's own LegiScan tools, `search_congress_bills`, `get_congress_bill`, and `get_bill_text`, use the same key: the Claude Desktop extension offers them once a reporter enters their own key, and the hosted server does not offer them.
+- **Access:** a connector for AI assistants that runs on the reporter's computer through Node.js. It needs a free LegiScan account and API key; LegiScan's free Public API allows 10,000 queries a month. OpenCivicQuery's own LegiScan tools, `search_congress_bills`, `get_congress_bill`, and `get_bill_text`, use the same kind of key. The hosted server offers them with its operator's key, and all its users share that key's 10,000 queries a month. Someone who runs their own server sets their own key, and the Claude Desktop extension offers them once a reporter enters their own key.
 - **Cost:** free; open source (MIT license).
 - **Source:** https://raw.githubusercontent.com/sh-patterson/legiscan-mcp/main/README.md (checked 2026-12-11, page)
 - **Source:** https://legiscan.com/legiscan (checked 2026-12-13, page)
@@ -467,7 +467,7 @@ When a record sits with an agency that no tool reads, send the reporter to the a
 - **Access:** free. A hearing transcript can appear two months to two years after the hearing, and some committees do not send theirs to GovInfo; for those, try the committee's website.
 - **Cost:** free.
 - **Steps:** bills are at https://www.govinfo.gov/app/collection/bills and hearings at https://www.govinfo.gov/app/collection/chrg. Committee sites are listed at https://www.house.gov/committees and https://www.senate.gov/committees/index.htm. Members are listed at https://www.house.gov/representatives and https://www.senate.gov/senators/senators-contact.htm, with links to their own sites.
-- **The tools reach:** state legislatures' bills in all 50 states, DC, and Puerto Rico (`search_state_bills`, `get_state_bill`). The LegiScan tools (`search_congress_bills`, `get_congress_bill`, `get_bill_text`) read bills of Congress, their roll calls, and bill text; they need the reporter's own LegiScan key in the Claude Desktop extension. No tool reads hearings or members' offices.
+- **The tools reach:** state legislatures' bills in all 50 states, DC, and Puerto Rico (`search_state_bills`, `get_state_bill`). The LegiScan tools (`search_congress_bills`, `get_congress_bill`, `get_bill_text`) read bills of Congress, their roll calls, and bill text. The hosted server offers them with its operator's LegiScan key, and a server someone runs for themselves needs its own key. No tool reads hearings or members' offices.
 - **Other tools:** Congress.gov MCP server, CongressMCP, LegiScan MCP server, BillTrack50, and US Government Open Data MCP, above.
 - **Ask:** the member's or the committee's press office, on its own website.
 - **Source:** https://www.govinfo.gov/help/bills (checked 2026-12-11, page)

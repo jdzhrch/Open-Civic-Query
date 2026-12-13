@@ -168,6 +168,8 @@ SERVER_INTRODUCTION = (
     "version, dates, and award method.\n"
     "- State bills in all 50 states, DC, and Puerto Rico: sponsors, actions, and how "
     "legislators voted. Not what a bill or a state code section says.\n"
+    "- Where the LegiScan tools are offered: bills of Congress with sponsors, actions, and "
+    "how members voted, and the text of a bill in Congress or any state legislature.\n"
     "- Federal records: court opinions, contracts and grants, SEC filings, nonprofits' IRS tax "
     "filings, Census estimates for an area, and which county, tract, or district an address "
     "lies in.\n\n"
@@ -198,8 +200,10 @@ SERVER_GUIDE = (
     "Before you tell a reporter to file a San Francisco public records request, call "
     "search_records_requests to see whether someone already asked for the record, and "
     "get_records_request for what was released. Where search_muckrock_requests and "
-    "get_muckrock_request are offered, check MuckRock the same way. These tools follow the "
-    "same evidence rules."
+    "get_muckrock_request are offered, check MuckRock the same way. Where "
+    "search_congress_bills, get_congress_bill, and get_bill_text are offered, they read "
+    "bills of Congress and the text of any legislature's bill through LegiScan. These tools "
+    "follow the same evidence rules."
 )
 
 SERVER_RULES = (
@@ -679,6 +683,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         log_level=settings.log_level.upper(),
     )
     offered: list[str] = []
+    has_legiscan_key = bool((_secret(settings.legiscan_api_key) or "").strip())
 
     def tool(
         *,
@@ -686,7 +691,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         description: str,
         read_only: bool = True,
         opt_in: bool = False,
-        local_only: bool = False,
+        needs_legiscan_key: bool = False,
     ) -> Callable[[Any], Any]:
         """Register a tool, or skip it when settings.tools names others.
 
@@ -698,23 +703,24 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         declares itself not read-only and stays behind the client's approval step.
 
         An opt_in tool is offered only when settings.tools names it, never by default: the
-        MuckRock tools need each newsroom's own account, and the LegiScan tools the user's
-        own key, so only the Claude Desktop extension offers them, and the hosted server,
-        which offers every tool by default, does not.
+        MuckRock tools need each newsroom's own account, so only the Claude Desktop extension
+        offers them, and the hosted server, which offers every tool by default, does not.
 
-        A local_only tool runs only over stdio, where the one user is the person who started
-        the server on their own computer. A server on HTTP refuses to start when
-        settings.tools names one: the LegiScan key is registered for personal, internal use,
-        so no deployment that others reach may offer its tools, and a server that will not
-        start makes a wrong setting plain, where a tool that disappears without a word could
-        pass for a working setup.
+        A tool that needs the LegiScan key is offered only where the server has one, and
+        settings.tools still limits it like any other tool: a server without settings.tools
+        offers it once the key is set, and one with settings.tools offers it only when named
+        there. A server that names one in settings.tools but has no key refuses to start,
+        since the instructions list the named tools and a named tool that disappears without
+        a word could pass for a working setup.
         """
-        if local_only and name in settings.tools and settings.transport != "stdio":
-            raise ConfigurationError(
-                f"OPENCIVICQUERY_TOOLS names {name}, which runs only on the user's own computer "
-                "over stdio, with the user's own LegiScan key. A server on HTTP never offers it."
-            )
         offered.append(name)
+        if needs_legiscan_key and not has_legiscan_key:
+            if name in settings.tools:
+                raise ConfigurationError(
+                    f"OPENCIVICQUERY_TOOLS names {name}, which needs a LegiScan API key in "
+                    "OPENCIVICQUERY_LEGISCAN_API_KEY, and the server has none."
+                )
+            return lambda function: function
         if (settings.tools or opt_in) and name not in settings.tools:
             return lambda function: function
         return server.tool(
@@ -2315,13 +2321,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
 
     @tool(
         name="search_congress_bills",
-        opt_in=True,
-        local_only=True,
+        needs_legiscan_key=True,
         description=(
             "Which bills in Congress deal with a topic? Search the bills and resolutions of the "
             "U.S. Congress with LegiScan's full text search, in one Congress. Returns LegiScan's "
             "count of matches and the 50 it ranks most relevant, each with its number as "
-            "Congress writes it, such as H.R. 1, and its latest action. Runs with the user's own "
+            "Congress writes it, such as H.R. 1, and its latest action. Runs with the server's "
             "LegiScan API key. Open a bill with get_congress_bill for its sponsors, actions, and "
             "votes, or get_bill_text for its text. Same response shape and rules as "
             "query_dataset."
@@ -2352,13 +2357,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
 
     @tool(
         name="get_congress_bill",
-        opt_in=True,
-        local_only=True,
+        needs_legiscan_key=True,
         description=(
             "Who sponsored a bill in Congress, what happened to it, and how did members vote? "
             "Read one bill or resolution of the U.S. Congress through LegiScan: its sponsors, "
             "every recorded action, its text versions with links, and each roll call with its "
-            "tally and how each member voted. Runs with the user's own LegiScan API key. It "
+            "tally and how each member voted. Runs with the server's LegiScan API key. It "
             "reads Congress only; get_bill_text reads the text of a state bill. Same response "
             "shape and rules as query_dataset."
         ),
@@ -2392,15 +2396,14 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
 
     @tool(
         name="get_bill_text",
-        opt_in=True,
-        local_only=True,
+        needs_legiscan_key=True,
         description=(
             "What does a bill say? Read the newest text version of one bill or resolution of "
             "Congress or a state legislature through LegiScan, as plain text, with the "
             "version's type and date, the bill's title and description, and a link to the "
             "official document. Long texts are cut and say so; a document that cannot be read "
             "as text comes with its links and the reason. Give session to read a special "
-            "session's bill. Runs with the user's own LegiScan API key. Same response shape "
+            "session's bill. Runs with the server's LegiScan API key. Same response shape "
             "and rules as query_dataset."
         ),
     )

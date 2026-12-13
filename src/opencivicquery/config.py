@@ -62,8 +62,9 @@ class RuntimeSettings(BaseModel):
     """A newsroom's own MuckRock account, set in the Claude Desktop extension's settings.
     The MuckRock tools are offered only where settings.tools names them."""
     legiscan_api_key: SecretStr | None = None
-    """The user's own LegiScan API key, set in the Claude Desktop extension's settings. The
-    LegiScan tools are offered only where settings.tools names them."""
+    """LegiScan API key: the hosted server's operator key, or a user's own key set in the
+    Claude Desktop extension's settings. The LegiScan tools are offered only where it is set,
+    and settings.tools limits them like any other tool."""
     tools: tuple[str, ...] = ()
     """Offer only these tools. Empty offers every tool. The Claude Desktop extension uses it
     to offer the SF.gov tools alone."""
