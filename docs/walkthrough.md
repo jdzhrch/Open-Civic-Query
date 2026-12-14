@@ -108,10 +108,10 @@ How did each member of the Land Use and Transportation Committee vote when it se
 
 ## Before you publish: three things for your editor
 
-Every answer ends with the same three things:
+When an answer returns records, it ends with these three things:
 
 - the exact query,
-- a link to run it again,
+- a link to run it again, when the source offers one,
 - an evidence snapshot.
 
 Snapshots are temporary at first. Before you publish, ask Claude to pin the snapshot. Pinning saves data, so Claude asks your permission for this step.
