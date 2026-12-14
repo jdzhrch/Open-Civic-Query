@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One real session with OpenCivicQuery</title>
+<meta name="description" content="One real session with the OpenCivicQuery connector in Claude: one ordinance, five questions and a screenshot of every step.">
+<link rel="preload" href="fonts/SchibstedGrotesk-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap masthead">
+  <p class="site-name"><a href="./">OpenCivicQuery</a></p>
+  <nav class="tabs" aria-label="Pages">
+    <a href="walkthrough.html" class="tab" aria-current="page">Walkthrough</a>
+    <a href="https://github.com/jdzhrch/Open-Civic-Query" class="tab">Code</a>
+  </nav>
+</header>
+
+<main class="wrap start">
+  <h1 class="page-title">One real session with OpenCivicQuery</h1>
+  <p class="back"><a href="./">Back to OpenCivicQuery</a></p>
+  <div class="walkthrough">
+<!-- walkthrough:start
+     Made from docs/walkthrough.md, the one original of the walkthrough. Edit the Markdown,
+     not this part. To rebuild it, run scripts/copy_walkthrough.py in the Local news source
+     guide repo (github.com/jdzhrch/local-news-source-guide), then paste its
+     templates/walkthrough.html here with /static/walkthrough/ changed to walkthrough/. -->
+<h2>OpenCivicQuery walkthrough: one ordinance, five questions</h2>
+<p>This page shows one real session. A reporter opens a new free Claude account, connects OpenCivicQuery, and asks five questions about one San Francisco ordinance: file 261104, on evictions due to nuisance. Every answer below is a screenshot from that session.</p>
+<p>OpenCivicQuery finds the records and the figures. Claude writes the answer and draws the chart.</p>
+<ul>
+<li>You need a Claude account. The free plan works.</li>
+<li>OpenCivicQuery needs no sign-in.</li>
+<li>The session ran on Dec. 12, 2026. Records change, so your answers will differ if you ask later.</li>
+</ul>
+<h3>Step 0. Connect: paste one URL</h3>
+<ol>
+<li>
+<p>In the left sidebar, click <strong>Plugins</strong>. At the top right, click <strong>Add</strong>, then <strong>Add custom connector</strong>.</p>
+<p><img src="walkthrough/00-2-add-menu.jpg" alt="The Add menu on the Plugins page, with Add custom connector" width="800" height="891" loading="lazy" decoding="async" /></p>
+</li>
+<li>
+<p>Paste this URL and click <strong>Continue</strong>:</p>
+<pre><code>https://opencivicquery-1040721507408.us-west1.run.app/mcp
+</code></pre>
+</li>
+<li>
+<p>The name fills in as OpenCivicQuery, and the sign-in method shows <strong>No sign-in</strong>. Click <strong>Add</strong>.</p>
+<p><img src="walkthrough/00-4-name-no-sign-in.jpg" alt="The Add custom connector window. The name is OpenCivicQuery and the sign-in method is No sign-in." width="800" height="891" loading="lazy" decoding="async" /></p>
+</li>
+<li>
+<p>Open a new chat. Click <strong>+</strong>, then <strong>Plugins</strong>, then <strong>Connectors</strong>. OpenCivicQuery is already on.</p>
+<p><img src="walkthrough/00-6-connector-on-in-chat.jpg" alt="The Connectors menu in a new chat. OpenCivicQuery is on." width="800" height="891" loading="lazy" decoding="async" /></p>
+</li>
+<li>
+<p>The first time Claude uses one of the tools, it asks you. Click <strong>Allow once</strong> or <strong>Always allow</strong>.</p>
+<p><img src="walkthrough/01-1-approval-prompt.jpg" alt="Claude asks to use Search legislation from OpenCivicQuery" width="506" height="891" loading="lazy" decoding="async" /></p>
+</li>
+</ol>
+<p><sub>Optional: to stop these prompts, open OpenCivicQuery’s Permissions page and set Read-only tools to Always allow (<a href="walkthrough/00-8-read-only-always-allow.jpg">screenshot</a>). If you leave a prompt unanswered, the question times out (<a href="walkthrough/01-2-approval-timed-out.jpg">screenshot</a>).</sub></p>
+<p>How to tell it worked: the line at the top of each answer shows that Claude used OpenCivicQuery, for example “Used OpenCivicQuery integration” or “Query dataset.”</p>
+<h3>Step 1. Where the ordinance stands: it cleared committee and awaits a final vote</h3>
+<p>Ask:</p>
+<pre><code>Where does San Francisco's proposed ordinance on evictions due to nuisance (file 261104) stand at the Board of Supervisors, and who sponsored it?
+</code></pre>
+<p><strong>What you’ll see.</strong> The ordinance has cleared committee. Legistar lists its status as “Final Passage, Consent,” and there is no final vote yet. The answer names four sponsors: Supervisors Myrna Melgar, Danny Sauter, Jackie Fielder and Chyanne Chen. It sums up what the ordinance does and lists its history from Oct. 6 to Dec. 1. The Dec. 1 entry has no action recorded.</p>
+<p><img src="walkthrough/02-1-ordinance-answer-top.jpg" alt="Claude’s answer on the status and sponsors of file 261104" width="506" height="891" loading="lazy" decoding="async" /></p>
+<p><strong>What to check.</strong> The source is the Board’s public Legistar pages at sfgov.legistar.com. Legistar gives no update time, so the date in the answer is the day the tool read the pages. The answer links to the file’s page and gives an evidence snapshot.</p>
+<h3>Step 2. What people said at the hearing: quotes with timestamps you can check</h3>
+<p>Ask:</p>
+<pre><code>What did supervisors and members of the public say about this ordinance at the Land Use and Transportation Committee hearing on Nov. 16? Give me a few quotes with timestamps I can check against the video.
+</code></pre>
+<p><strong>What you’ll see.</strong> Claude finds the hearing video on SFGovTV. It runs 3 hours and 39 minutes. The word “nuisance” comes up in 25 caption passages. Claude sorts the quotes into opening remarks, opposition or concerns, and support. Each quote has a timestamp. In the opening remarks, a speaker says nuisance petitions rose 41% in one year.</p>
+<p><img src="walkthrough/03-1-hearing-answer-top.jpg" alt="Claude’s answer with quotes and timestamps from the Nov. 16 hearing" width="506" height="891" loading="lazy" decoding="async" /></p>
+<p><strong>What to check.</strong> The source is the video’s caption file. Captions are unverified and in all caps, and they rarely name the speaker. Claude names a speaker only when the captions do. Before you quote anyone, open the video at the timestamp and listen.</p>
+<h3>Step 3. A check of the 41%: city data shows a rise of about 29%, from 326 to 420 notices</h3>
+<p>Ask:</p>
+<pre><code>Speakers cited a 41% rise in nuisance evictions. Using the city's eviction notice data, how many nuisance eviction notices were filed with the Rent Board in fiscal year 2024-25 versus 2025-26?
+</code></pre>
+<p><strong>What you’ll see.</strong> 326 notices in fiscal year 2024-25 and 420 in 2025-26, a rise of about 29%. Claude lists three possible reasons for the gap with the 41% and doesn’t pick one. It suggests you get the Rent Board’s own report or ask its staff before you publish either number.</p>
+<p><img src="walkthrough/04-1-data-check-top.jpg" alt="Claude’s answer: 326 and 420 nuisance notices" width="506" height="891" loading="lazy" decoding="async" /></p>
+<p><strong>What to check.</strong> The source is the Eviction Notices dataset on DataSF, the city’s open data portal. Each count is a notice filed with the Rent Board. A notice doesn’t mean the tenant was evicted. The 29% is Claude’s own math, and it shows the formula. At the bottom, the answer gives the full query, a link to run it yourself and an evidence snapshot.</p>
+<p><img src="walkthrough/04-3-data-check-query-evidence.jpg" alt="The bottom of the answer: source, query, live link and evidence snapshot" width="506" height="891" loading="lazy" decoding="async" /></p>
+<h3>Step 4. A chart: Claude draws seven fiscal years as a bar chart in the chat</h3>
+<p>Ask:</p>
+<pre><code>Make a bar chart of nuisance eviction notices by fiscal year, from 2019-20 through 2025-26, so I can see the longer trend.
+</code></pre>
+<p><strong>What you’ll see.</strong> A bar chart in the chat, with a table of the seven figures under it: 333, 406, 461, 363, 289, 326 and 420. The free plan draws it too.</p>
+<p><img src="walkthrough/05-1-chart.jpg" alt="A bar chart of nuisance eviction notices by fiscal year, 2019-20 to 2025-26" width="506" height="891" loading="lazy" decoding="async" /></p>
+<p><strong>What to check.</strong> The bars match the table. The query and the snapshot are below the chart. The data is the same DataSF dataset as in Step 3. Claude notes that the pandemic eviction moratorium covers part of 2019-20 and all of 2020-21, so those years may not compare cleanly. It says it hasn’t tested this.</p>
+<h3>Step 5. When a record isn’t online: Claude says so and tells you where to look</h3>
+<p>Ask:</p>
+<pre><code>How did each member of the Land Use and Transportation Committee vote when it sent the ordinance to the full board on Nov. 30?
+</code></pre>
+<p><strong>What you’ll see.</strong> Legistar has no member-by-member vote for this action. It shows only the result, “Pass,” and that Supervisor Melgar made the motion. Claude also searches the captions of the Nov. 30 meeting video for a roll call and finds none. It suggests three places to look: the video, the committee’s minutes once the clerk posts them, or the Clerk of the Board.</p>
+<p><img src="walkthrough/06-1-no-votes-answer.jpg" alt="Claude’s answer that no member votes are recorded, with where to look next" width="506" height="891" loading="lazy" decoding="async" /></p>
+<h3>Before you publish: three things for your editor</h3>
+<p>Every answer ends with the same three things:</p>
+<ul>
+<li>the exact query,</li>
+<li>a link to run it again,</li>
+<li>an evidence snapshot.</li>
+</ul>
+<p>Snapshots are temporary at first. Before you publish, ask Claude to pin the snapshot. Pinning saves data, so Claude asks your permission for this step.</p>
+<h3>About this session</h3>
+<ul>
+<li>It ran on Dec. 12, 2026, in a new free Claude account, with Sonnet 5.5.</li>
+<li>The questions never named the tool. Claude chose OpenCivicQuery on its own.</li>
+<li>I reran the seven yearly figures directly against the city data. They matched Claude’s answer.</li>
+<li>This session did not pin a snapshot.</li>
+</ul>
+<p>To use OpenCivicQuery in Claude Desktop, Claude Code or ChatGPT, see <a href="https://github.com/jdzhrch/Open-Civic-Query#install" target="_blank" rel="noopener noreferrer">Install</a> in the README.</p>
+<!-- walkthrough:end -->
+  </div>
+</main>
+
+<footer class="wrap footer">
+  <ul class="about">
+    <li>Made by Rongcheng Zhang. The code is on <a href="https://github.com/jdzhrch/Open-Civic-Query">GitHub</a> under the MIT License.</li>
+    <li>I also made the <a href="https://local-news-source-guide-hmuaf333na-uw.a.run.app">Local news source guide</a>.</li>
+  </ul>
+</footer>
+</body>
+</html>

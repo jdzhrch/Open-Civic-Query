@@ -326,7 +326,7 @@ A lookup leaves the queue after 20 seconds if it cannot start.
 
 A public instance runs without login at `https://opencivicquery-1040721507408.us-west1.run.app/mcp`. The plugin connects to it and adds the **Ask Open Data** skill, which teaches the assistant how to turn a reporter's question into a countable one, compare periods, and hand back evidence an editor can check.
 
-For a first try, the [walkthrough](docs/walkthrough.md) connects the public instance to a free Claude account and asks five questions about one San Francisco ordinance. Each step has a screenshot.
+For a first try, the [walkthrough](https://jdzhrch.github.io/Open-Civic-Query/walkthrough.html) connects the public instance to a free Claude account and asks five questions about one San Francisco ordinance. Each step has a screenshot.
 
 ### Claude: the plugin
 

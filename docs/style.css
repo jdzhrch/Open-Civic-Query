@@ -1,0 +1,168 @@
+/* The reading-page styles of the Local news source guide, with a dark green
+   in place of its blue. One type family, Schibsted Grotesk, self-hosted. */
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("fonts/SchibstedGrotesk-Variable.woff2") format("woff2");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --ink: #111316;
+  --ink-2: #3a3f46;
+  --muted: #6a6f78;
+  --line: #e3e5e8;
+  --edge: #d3d6db;
+  --page: #ffffff;
+  --green: #17603a;
+  --green-dark: #0f4428;
+  --green-soft: rgba(23, 96, 58, 0.35);
+  --sans: "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--page);
+  color: var(--ink);
+  font: 400 16px/1.5 var(--sans);
+}
+
+main { flex: 1 0 auto; width: 100%; }
+
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 32px; width: 100%; }
+
+a {
+  color: var(--green);
+  text-decoration: underline;
+  text-decoration-color: var(--green-soft);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+a:hover { color: var(--green-dark); text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+
+/* Masthead: site name left, quiet links right */
+.masthead {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 24px;
+  padding-top: 22px; padding-bottom: 22px;
+}
+.site-name { margin: 0; font: 700 15px/1.3 var(--sans); min-width: 0; }
+.site-name a { color: var(--ink); text-decoration: none; }
+.site-name a:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink); }
+.tabs { display: flex; gap: 24px; flex-shrink: 0; }
+.tabs .tab {
+  font-size: 15px; font-weight: 500; color: var(--muted); text-decoration: none;
+  padding-bottom: 2px; border-bottom: 2px solid transparent;
+}
+.tabs .tab:hover { color: var(--ink); }
+.tabs .tab[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
+
+/* One column of reading text */
+.start { padding-top: clamp(24px, 6vh, 64px); padding-bottom: 48px; }
+.start > *, .start .part > * { max-width: 42em; }
+.page-title {
+  margin: 0 0 18px; max-width: 16em;
+  font: 800 clamp(34px, 5.4vw, 58px)/1.05 var(--sans); letter-spacing: -0.03em;
+}
+.intro { margin: 0; max-width: 38em; font-size: 19px; line-height: 1.45; color: var(--ink-2); }
+.start .intro { margin-bottom: 32px; }
+.start p { margin: 0 0 14px; }
+.start ul, .start ol { margin: 0 0 14px; padding-left: 1.4em; }
+.start li { margin: 0 0 8px; }
+.start li > p { margin-bottom: 8px; }
+.start .part { margin-top: 56px; scroll-margin-top: 16px; }
+.start h2 { margin: 0 0 14px; font: 800 clamp(26px, 3.4vw, 34px)/1.12 var(--sans); letter-spacing: -0.02em; }
+.start h3 { margin: 36px 0 12px; font: 750 22px/1.25 var(--sans); letter-spacing: -0.01em; }
+.start h4 { margin: 28px 0 12px; font: 700 19px/1.3 var(--sans); }
+/* The walkthrough's title and steps are an h2 and h3s under the page's h1,
+   but they keep the smaller size of an example's heading */
+.start .walkthrough h2 { margin: 28px 0 12px; font: 700 19px/1.3 var(--sans); letter-spacing: inherit; }
+.start .walkthrough h3 { margin: 32px 0 10px; font: 700 17px/1.35 var(--sans); letter-spacing: inherit; }
+.start .back { margin-bottom: 18px; font-size: 15px; }
+/* A worked example: a thin frame and no fill sets it apart from the text */
+.start .example { margin: 8px 0 0; padding: 22px 24px; border: 1px solid var(--edge); border-radius: 3px; }
+.start .example h2 { margin: 0 0 12px; font: 750 22px/1.25 var(--sans); letter-spacing: -0.01em; }
+.start .example { max-width: 48em; }
+.start .shot { margin: 0 0 14px; }
+.start .shot img { display: block; width: 100%; max-width: 380px; height: auto; border: 1px solid var(--edge); }
+.start .shot figcaption { margin-top: 6px; font-size: 14px; color: var(--muted); }
+.start li > ol { margin: 8px 0; }
+.start details summary { cursor: pointer; color: var(--green); }
+.start details[open] summary { margin-bottom: 6px; }
+.start .example > :last-child { margin-bottom: 0; }
+.start .label { color: var(--muted); }
+.start blockquote { margin: 0 0 14px; padding: 0 0 0 14px; border-left: 2px solid var(--ink); font-size: 17px; }
+/* Steps for a first-time reader: a plain numbered list with room to breathe */
+.start ol.steps { margin: 6px 0 22px; padding-left: 1.6em; }
+.start ol.steps > li { margin: 0 0 16px; padding-left: 4px; }
+.start ol.steps > li::marker { font-weight: 650; }
+.start ol.steps pre { margin: 10px 0 4px; }
+.start ol.steps li > p { margin: 8px 0 0; }
+.start sub { vertical-align: baseline; font-size: 14px; color: var(--ink-2); }
+
+/* Commands and code: a quiet monospace, wrapping so nothing scrolls sideways */
+code, pre {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.88em;
+}
+code { overflow-wrap: anywhere; }
+pre {
+  margin: 8px 0 14px; padding: 2px 0 2px 14px; border-left: 2px solid var(--edge);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+pre code { font-size: 1em; }
+
+/* Screenshots: a thin grey edge, never wider than the column */
+.walkthrough img {
+  display: block; width: 100%; max-width: 480px; height: auto;
+  border: 1px solid var(--edge);
+}
+
+/* Tables: the evidence in the example, and what it can look up */
+.start .table-part, .start .table-part > .start-types { max-width: 64em; }
+.start-types { width: 100%; max-width: 72em; border-collapse: collapse; font-size: 15px; margin: 0 0 14px; }
+.start-types caption { caption-side: top; text-align: left; padding: 0 0 8px; font: 700 17px/1.35 var(--sans); }
+.start-types th, .start-types td {
+  text-align: left; vertical-align: top; padding: 10px 20px 10px 0; border-bottom: 1px solid var(--line);
+}
+.start-types thead th { font-size: 13px; font-weight: 600; color: var(--muted); padding-top: 0; border-bottom-color: var(--ink); }
+.start-types tbody th { font-weight: 650; min-width: 9em; }
+.start-types td:last-child, .start-types th:last-child { padding-right: 0; }
+.start-types td { overflow-wrap: anywhere; }
+.coverage tbody th { width: 34%; }
+.coverage td:last-child { width: 30%; }
+.evidence tbody th { width: 9.5em; }
+.start .example .start-types { margin-bottom: 18px; }
+
+/* Footer: quiet, at the foot of the page */
+.footer { margin-top: 48px; padding-bottom: 28px; font-size: 13px; color: var(--muted); }
+.footer ul.about { list-style: none; margin: 0; padding: 0; max-width: 90ch; }
+.footer ul.about li { margin: 0 0 4px; }
+
+/* Phones */
+@media (max-width: 700px) {
+  .wrap { padding: 0 20px; }
+  .masthead { padding-top: 16px; padding-bottom: 16px; gap: 16px; }
+  .tabs { gap: 18px; }
+  .intro { font-size: 17px; }
+  .start .example { padding: 16px; }
+  .start-types thead { display: none; }
+  .start-types, .start-types tbody, .start-types tr, .start-types th, .start-types td { display: block; width: 100%; }
+  .start-types { border-top: 1px solid var(--ink); }
+  .start-types caption { display: block; width: 100%; padding: 10px 0 0; }
+  .start-types tr { border-bottom: 1px solid var(--line); padding: 12px 0; }
+  .start-types th, .start-types td { border: 0; padding: 3px 0; min-width: 0; }
+  .coverage tbody th, .coverage td:last-child, .evidence tbody th { width: 100%; }
+  .start-types td[data-label]::before {
+    content: attr(data-label); display: block; font-size: 12.5px; color: var(--muted); font-weight: 500;
+  }
+}
