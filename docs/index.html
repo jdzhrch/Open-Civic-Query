@@ -9,148 +9,194 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="wrap masthead">
-  <p class="site-name"><a href="./" aria-current="page">OpenCivicQuery</a></p>
-  <nav class="tabs" aria-label="Pages">
-    <a href="walkthrough.html" class="tab">Walkthrough</a>
-    <a href="https://github.com/jdzhrch/Open-Civic-Query" class="tab">Code</a>
-  </nav>
+<header class="site-header">
+  <div class="wrap masthead">
+    <p class="site-name"><a href="./" aria-current="page">OpenCivicQuery</a></p>
+    <nav class="tabs" aria-label="Pages">
+      <a href="coverage.html" class="tab">Coverage</a>
+      <a href="walkthrough.html" class="tab">Walkthrough</a>
+      <a href="https://github.com/jdzhrch/Open-Civic-Query" class="tab">Code</a>
+    </nav>
+  </div>
 </header>
 
-<main class="wrap start">
-  <h1 class="page-title">OpenCivicQuery</h1>
-  <p class="intro">OpenCivicQuery lets your AI assistant look up government records and show evidence an editor can check.</p>
-  <p>Ask in plain words in Claude or ChatGPT. Any answer with a number says what was counted, whether the result is complete and which query ran. Where the source allows it, the answer also links to run the query again. Each result is saved as a copy you can cite.</p>
-  <p><a href="#start">How to start: paste one address</a></p>
-
-  <section class="example" aria-labelledby="example-title">
-    <h2 id="example-title">A real answer: nuisance eviction notices rose from 326 to 420</h2>
-    <p>This comes from a session on Dec. 12, 2026, in a new free Claude account.</p>
-    <p class="label">The question, as typed</p>
-    <blockquote>Speakers cited a 41% rise in nuisance evictions. Using the city’s eviction notice data, how many nuisance eviction notices were filed with the Rent Board in fiscal year 2024-25 versus 2025-26?</blockquote>
-    <p class="label">The answer, in short</p>
-    <p>326 notices in fiscal year 2024-25 and 420 in 2025-26, a rise of about 29%. At the hearing, a speaker said nuisance petitions rose 41%. Petitions and notices may not count the same thing. Claude showed its math, listed three possible reasons for the gap without picking one and suggested asking the Rent Board before you publish.</p>
-    <table role="table" class="start-types evidence">
-      <caption>The evidence in the answer</caption>
-      <tbody role="rowgroup">
-        <tr role="row"><th scope="row" role="rowheader">What was counted</th><td role="cell">Eviction notices filed with the Rent Board that check the nuisance ground. A notice doesn’t mean the tenant was evicted.</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Source</th><td role="cell">The <a href="https://data.sf.gov/d/5cei-gny5">Eviction Notices</a> dataset on DataSF, the city’s open data portal. The source reports an update time of Dec. 12, 2026, 13:25 UTC. That time doesn’t show the data covers every notice up to then.</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Complete?</th><td role="cell">Yes. The query returned its full result. That doesn’t show the source holds every notice.</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Query</th><td role="cell"><details><summary>Show the query</summary><code>SELECT case(file_date &gt;= '2024-07-01T00:00:00' AND file_date &lt; '2025-07-01T00:00:00', 'FY2024-25', file_date &gt;= '2025-07-01T00:00:00' AND file_date &lt; '2026-07-01T00:00:00', 'FY2025-26', true, 'other') AS fiscal_year, count(*) AS notices WHERE nuisance = true AND file_date &gt;= '2024-07-01T00:00:00' AND file_date &lt; '2026-07-01T00:00:00' GROUP BY fiscal_year ORDER BY fiscal_year LIMIT 1001</code></details></td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Run it again</th><td role="cell"><a href="https://data.sf.gov/resource/5cei-gny5.json?%24query=SELECT+case%28file_date+%3E%3D+%272024-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272025-07-01T00%3A00%3A00%27%2C+%27FY2024-25%27%2C+file_date+%3E%3D+%272025-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272026-07-01T00%3A00%3A00%27%2C+%27FY2025-26%27%2C+true%2C+%27other%27%29+AS+fiscal_year%2C+count%28%2A%29+AS+notices+WHERE+nuisance+%3D+true+AND+file_date+%3E%3D+%272024-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272026-07-01T00%3A00%3A00%27+GROUP+BY+fiscal_year+ORDER+BY+fiscal_year+LIMIT+1001">Run this query on the city’s portal</a>. I ran it again on Dec. 13 and got the same counts.</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Saved copy</th><td role="cell">The query and its two result rows, saved as a snapshot. The public server keeps it for 90 days. Ask Claude to pin it before you publish.</td></tr>
-      </tbody>
-    </table>
-    <figure class="shot">
-      <a href="walkthrough/04-3-data-check-query-evidence.jpg"><img src="walkthrough/04-3-data-check-query-evidence.jpg" alt="The bottom of Claude’s answer: the source, the query, a link to run it and the evidence snapshot" width="506" height="891" loading="lazy" decoding="async"></a>
-      <figcaption>The bottom of the answer, as Claude showed it. Click to enlarge.</figcaption>
-    </figure>
-    <p><a href="walkthrough.html">See the whole session in the walkthrough</a>. This is Step 3.</p>
+<main class="bands">
+  <section class="band hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <p class="eyebrow">OpenCivicQuery</p>
+      <h1 id="hero-title">It lets your AI assistant look up government records and show evidence an editor can check.</h1>
+      <p class="lede">Ask in plain words in Claude or ChatGPT.</p>
+      <p class="address-label" id="address-label">In Claude, add a custom connector with this address</p>
+      <div class="address">
+        <code id="address-hero">https://opencivicquery-1040721507408.us-west1.run.app/mcp</code>
+        <button type="button" class="copy" data-copy="address-hero" aria-describedby="address-label" hidden>Copy</button>
+      </div>
+      <p class="address-note" id="copy-help">There’s no sign-in, and a free Claude account is enough. For ChatGPT, see <a href="https://github.com/jdzhrch/Open-Civic-Query#install">Install</a> in the README.</p>
+      <p class="actions">
+        <a class="button button-primary" href="walkthrough.html">See one real session</a>
+        <a class="button" href="coverage.html">What it can look up</a>
+      </p>
+    </div>
   </section>
 
-  <section class="part" id="start" aria-labelledby="start-title">
-    <h2 id="start-title">Paste one address to start</h2>
-    <p>The address:</p>
-    <pre><code>https://opencivicquery-1040721507408.us-west1.run.app/mcp</code></pre>
-    <h3>A free account is enough</h3>
-    <ol class="steps">
-      <li>In Claude, add a custom connector and paste the address. There’s no sign-in.</li>
-      <li>Open a new chat and ask your question.</li>
-      <li>The first time Claude uses one of the tools, it asks you. Click <strong>Allow once</strong> or <strong>Always allow</strong>. When the top of the answer says Claude used OpenCivicQuery, it’s working.</li>
-    </ol>
-    <p><a href="walkthrough.html">The walkthrough</a> shows each step with a screenshot. On a Team or Enterprise plan, an owner adds the connector for the organization first.</p>
-    <h3>With a paid plan, add the plugin</h3>
-    <ol class="steps">
-      <li>Add the connector as above.</li>
-      <li>In the Claude desktop app, click <strong>Customize</strong>, <strong>Plugins</strong>, <strong>Add</strong>, then <strong>Add marketplace</strong>. Enter <code>jdzhrch/opencivicquery</code> and install OpenCivicQuery. In Claude Code, it takes two commands.</li>
-    </ol>
-    <p>The plugin adds:</p>
-    <ul>
-      <li>a skill that teaches the assistant to turn your question into one it can count;</li>
-      <li>a list of where else to look when a record is out of reach;</li>
-      <li>CourtListener’s connector for court records. You sign in to it with a free CourtListener account.</li>
-    </ul>
-    <p>For Claude Code, ChatGPT, or live SF.gov results on Claude Desktop, see <a href="https://github.com/jdzhrch/Open-Civic-Query#install">Install</a> in the README.</p>
+  <section class="band band-alt" id="answer" aria-labelledby="answer-title">
+    <div class="wrap">
+      <p class="eyebrow">A real answer</p>
+      <h2 class="band-title" id="answer-title">Any answer with a number says what was counted, whether the result is complete and which query ran.</h2>
+      <p class="section-lede">Where the source allows it, the answer also links to run the query again. Each OpenCivicQuery result is saved as a copy you can cite.</p>
+      <div class="answer-grid">
+        <div class="qa">
+          <p class="label">The question, as typed</p>
+          <blockquote>Speakers cited a 41% rise in nuisance evictions. Using the city’s eviction notice data, how many nuisance eviction notices were filed with the Rent Board in fiscal year 2024-25 versus 2025-26?</blockquote>
+          <p class="label">The answer, in short</p>
+          <p class="answer-short">326 notices in fiscal year 2024-25 and 420 in 2025-26, a rise of about 29%.</p>
+          <p class="qa-note">At the hearing, a speaker said nuisance petitions rose 41%. Petitions and notices may not count the same thing. Claude showed its math, listed three possible reasons for the gap without picking one and suggested asking the Rent Board before you publish.</p>
+          <p class="meta">This comes from a session on Dec. 12, 2026, in a new free Claude account.</p>
+        </div>
+        <div class="card evidence-card">
+          <table role="table" class="start-types evidence">
+            <caption>The evidence in the answer</caption>
+            <tbody role="rowgroup">
+              <tr role="row"><th scope="row" role="rowheader">What was counted</th><td role="cell">Eviction notices filed with the Rent Board that check the nuisance ground, in the <a href="https://data.sf.gov/d/5cei-gny5">Eviction Notices</a> dataset on DataSF, which reports an update time of Dec. 12, 2026, 13:25 UTC. A notice doesn’t mean the tenant was evicted.</td></tr>
+              <tr role="row"><th scope="row" role="rowheader">Complete?</th><td role="cell">Yes. The query returned its full result. That doesn’t show the source holds every notice up to its update time.</td></tr>
+              <tr role="row"><th scope="row" role="rowheader">Query</th><td role="cell"><details><summary>Show the query</summary><code>SELECT case(file_date &gt;= '2024-07-01T00:00:00' AND file_date &lt; '2025-07-01T00:00:00', 'FY2024-25', file_date &gt;= '2025-07-01T00:00:00' AND file_date &lt; '2026-07-01T00:00:00', 'FY2025-26', true, 'other') AS fiscal_year, count(*) AS notices WHERE nuisance = true AND file_date &gt;= '2024-07-01T00:00:00' AND file_date &lt; '2026-07-01T00:00:00' GROUP BY fiscal_year ORDER BY fiscal_year LIMIT 1001</code></details></td></tr>
+              <tr role="row"><th scope="row" role="rowheader">Run it again</th><td role="cell"><a href="https://data.sf.gov/resource/5cei-gny5.json?%24query=SELECT+case%28file_date+%3E%3D+%272024-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272025-07-01T00%3A00%3A00%27%2C+%27FY2024-25%27%2C+file_date+%3E%3D+%272025-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272026-07-01T00%3A00%3A00%27%2C+%27FY2025-26%27%2C+true%2C+%27other%27%29+AS+fiscal_year%2C+count%28%2A%29+AS+notices+WHERE+nuisance+%3D+true+AND+file_date+%3E%3D+%272024-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272026-07-01T00%3A00%3A00%27+GROUP+BY+fiscal_year+ORDER+BY+fiscal_year+LIMIT+1001">Run this query on the city’s portal</a>. I ran it again on Dec. 13 and got the same counts.</td></tr>
+              <tr role="row"><th scope="row" role="rowheader">Saved copy</th><td role="cell">The query and its two result rows, saved as a snapshot. The public server keeps it for 90 days. Ask Claude to pin it before you publish.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="more"><a href="walkthrough.html#:~:text=Step%203.">See the whole session in the walkthrough</a>. This is Step 3.</p>
+    </div>
   </section>
 
-  <section class="part table-part" id="coverage" aria-labelledby="coverage-title">
-    <h2 id="coverage-title">It reads these records, from city councils to Congress</h2>
-    <p>Each row is a question a reporter might ask, the records it reads to answer it, and where.</p>
-    <table role="table" class="start-types coverage">
-      <caption>Cities and counties</caption>
-      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Your question</th><th scope="col" role="columnheader">The records it reads</th><th scope="col" role="columnheader">Where</th></tr></thead>
-      <tbody role="rowgroup">
-        <tr role="row"><th scope="row" role="rowheader">What did the council decide, and how did each member vote?</th><td role="cell" data-label="The records it reads">Meetings, agendas, each member’s recorded vote, laws and resolutions</td><td role="cell" data-label="Where">Cities and counties that publish meetings on Legistar, including San Francisco and New York City</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">How many 311 complaints, building permits, eviction notices, restaurant inspections or police incidents?</th><td role="cell" data-label="The records it reads">Datasets on government open data portals</td><td role="cell" data-label="Where">Hundreds of cities, counties, states and federal agencies on the Socrata platform. For San Francisco, New York City and Cook County, Ill., it documents how to count selected datasets.</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Who is putting money into local politics?</th><td role="cell" data-label="The records it reads">Campaign contributions and spending, lobbyists, campaign consultants</td><td role="cell" data-label="Where">Cities that publish these as open data. San Francisco’s are documented in the most detail.</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Has someone already asked for this record?</th><td role="cell" data-label="The records it reads">Records requests others filed, with links to the documents released</td><td role="cell" data-label="Where">San Francisco. MuckRock requests for any city or county, with the Claude Desktop extension and your own MuckRock account.</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Who got a city contract, and for how much?</th><td role="cell" data-label="The records it reads">Registered and pending contracts</td><td role="cell" data-label="Where">New York City</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">What did an agency or commission announce, and what’s on its agenda?</th><td role="cell" data-label="The records it reads">The text of news and meeting pages on SF.gov, with links to their files; links to Budget and Legislative Analyst reports</td><td role="cell" data-label="Where">San Francisco. The public server uses a daily copy that covers nine agencies. The Claude Desktop extension reads every agency on SF.gov live.</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">What was said at the meeting?</th><td role="cell" data-label="The records it reads">Live captions of meeting videos, searchable by phrase, with timestamps. Check the video before you quote.</td><td role="cell" data-label="Where">San Francisco</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">What is the school board taking up?</th><td role="cell" data-label="The records it reads">Board of Education meetings and agendas</td><td role="cell" data-label="Where">San Francisco</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">How did voters decide?</th><td role="cell" data-label="The records it reads">Turnout and votes in each contest. Preliminary results are unofficial.</td><td role="cell" data-label="Where">San Francisco</td></tr>
-      </tbody>
-    </table>
-    <table role="table" class="start-types coverage">
-      <caption>States</caption>
-      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Your question</th><th scope="col" role="columnheader">The records it reads</th><th scope="col" role="columnheader">Where</th></tr></thead>
-      <tbody role="rowgroup">
-        <tr role="row"><th scope="row" role="rowheader">Where does a state bill stand, who sponsored it, and how did members vote?</th><td role="cell" data-label="The records it reads">Bills, sponsors, every recorded action, roll-call votes</td><td role="cell" data-label="Where">All 50 states, D.C. and Puerto Rico</td></tr>
-      </tbody>
-    </table>
-    <table role="table" class="start-types coverage">
-      <caption>Congress and federal</caption>
-      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Your question</th><th scope="col" role="columnheader">The records it reads</th><th scope="col" role="columnheader">Where</th></tr></thead>
-      <tbody role="rowgroup">
-        <tr role="row"><th scope="row" role="rowheader">Where does a bill in Congress stand, and what does a bill say?</th><td role="cell" data-label="The records it reads">Sponsors, actions and votes on bills in Congress; the text of a bill’s newest version, in Congress or any state</td><td role="cell" data-label="Where">Congress and state legislatures</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">How did a federal court rule?</th><td role="cell" data-label="The records it reads">Opinions from selected federal courts, mostly from 2004 on</td><td role="cell" data-label="Where">Federal</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">What’s in a federal case file?</th><td role="cell" data-label="The records it reads">Dockets, filings and case law in CourtListener’s archive, with the plugin. A filing missing there may still be on PACER.</td><td role="cell" data-label="Where">Federal courts</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Where did federal money go?</th><td role="cell" data-label="The records it reads">Federal contracts, grants and loans, with the amounts obligated</td><td role="cell" data-label="Where">Nationwide, by the state and county where the work is done</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">What did a company file with the SEC?</th><td role="cell" data-label="The records it reads">A list of the company’s filings, with links</td><td role="cell" data-label="Where">Federal</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">What does a nonprofit take in and spend?</th><td role="cell" data-label="The records it reads">IRS Form 990 filings, with totals where the IRS data has them</td><td role="cell" data-label="Where">Nationwide</td></tr>
-        <tr role="row"><th scope="row" role="rowheader">Who lives in an area, and which district is an address in?</th><td role="cell" data-label="The records it reads">American Community Survey 5-year estimates; the census tract and districts of an address</td><td role="cell" data-label="Where">Nationwide</td></tr>
-      </tbody>
-    </table>
+  <section class="band" id="coverage" aria-labelledby="coverage-title">
+    <div class="wrap">
+      <p class="eyebrow">Coverage</p>
+      <h2 class="band-title" id="coverage-title">It reads these records, from city councils to Congress</h2>
+      <div class="cards cards-3">
+        <div class="card">
+          <h3>Cities and counties</h3>
+          <ul class="lines">
+            <li>Meetings, agendas and each member’s recorded vote<span class="where">Cities and counties that publish meetings on Legistar, including San Francisco and New York City</span></li>
+            <li>311 complaints, building permits, eviction notices, restaurant inspections and police incidents<span class="where">Hundreds of cities, counties, states and federal agencies on the Socrata platform</span></li>
+            <li>Campaign contributions and spending, lobbyists, campaign consultants<span class="where">Cities that publish these on an open data portal</span></li>
+            <li>Live captions of meeting videos, searchable by phrase. Check the video before you quote.<span class="where">San Francisco</span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>States</h3>
+          <ul class="lines">
+            <li>Bills, sponsors and every recorded action</li>
+            <li>Roll-call votes</li>
+            <li>The text of a bill’s newest version, when the file has readable text</li>
+          </ul>
+          <p class="where card-foot">All 50 states, D.C. and Puerto Rico</p>
+        </div>
+        <div class="card">
+          <h3>Congress and federal</h3>
+          <ul class="lines">
+            <li>Sponsors, actions and votes on bills in Congress</li>
+            <li>Opinions from selected federal courts, mostly from 2004 on</li>
+            <li>Federal contracts, grants, loans and other awards to direct recipients, with the amounts committed. Subawards aren’t included.</li>
+            <li>IRS Form 990 filings, with totals where the IRS data has them</li>
+          </ul>
+        </div>
+      </div>
+      <p class="more"><a href="coverage.html">See the full list on the Coverage page</a>. When a record is out of reach, it says so and tells you where else to look.</p>
+    </div>
   </section>
 
-  <section class="part" id="limits" aria-labelledby="limits-title">
-    <h2 id="limits-title">When a record is out of reach, it says so and tells you where else to look</h2>
-    <h3>What it can’t reach</h3>
-    <ul>
-      <li>Records that aren’t online. A committee may record the result of a vote and not how each member voted.</li>
-      <li>Records behind a fee or a login, such as dockets on PACER. State court websites and private databases too.</li>
-      <li>Open data on other platforms, including Boston, Washington, D.C., Philadelphia, Denver, Baltimore, San Jose, Los Angeles County, California and Massachusetts.</li>
-      <li>The text of state and city codes.</li>
-      <li>What’s inside most documents. For agendas, reports and released records, it gives you the link and doesn’t read the file.</li>
-    </ul>
-    <h3>What it does instead</h3>
-    <ul>
-      <li>It says what’s missing. A cut-off result is marked partial. An empty result comes with a reminder: no record found doesn’t mean nothing happened.</li>
-      <li>When a field’s meaning is unclear, it drafts a question you can send to the agency that publishes the data.</li>
-      <li>With the plugin, it also points you on, in this order:
-        <ol>
-          <li>For San Francisco, whether someone already got the record through a records request.</li>
-          <li>Other tools that say they cover the record, with how to get access and the published price.</li>
-          <li>The source itself: the agency’s website, its records request channel or its press office. For San Francisco, the list covers 59 agencies.</li>
-        </ol>
-        It says it hasn’t searched these places itself. The list has more than 60 entries, each with its source and the date it was checked.
-      </li>
-    </ul>
-    <p>An example: <a href="walkthrough.html">Step 5 of the walkthrough</a> asks how each committee member voted. Legistar has no member-by-member vote for that action. Claude said so, searched the meeting captions for a roll call and found none. It suggested the video, the minutes once the clerk posts them, or the Clerk of the Board.</p>
-  </section>
-
-  <section class="part" id="about" aria-labelledby="about-title">
-    <h2 id="about-title">Who made it</h2>
-    <p>I’m Rongcheng Zhang, and I made OpenCivicQuery. The code is on <a href="https://github.com/jdzhrch/Open-Civic-Query">GitHub</a> under the MIT License. It’s still in early development, so things may change.</p>
-    <p>I also made the <a href="https://local-news-source-guide-hmuaf333na-uw.a.run.app">Local news source guide</a>. It shows the government records that award-winning San Francisco stories used, where to get each one, and which tools say they cover it.</p>
+  <section class="band band-alt" id="start" aria-labelledby="start-title">
+    <div class="wrap">
+      <p class="eyebrow">How to start</p>
+      <h2 class="band-title" id="start-title">A free account is enough</h2>
+      <div class="cards cards-2">
+        <div class="card">
+          <h3>Paste the address</h3>
+          <p>In Claude, add a custom connector and paste <a href="#hero-title">the address at the top</a>. Then ask your question in a new chat. The first time, Claude asks before it uses a tool.</p>
+          <p>On a Team or Enterprise plan, an owner adds the connector for the organization first.</p>
+          <p><a href="walkthrough.html">The walkthrough</a> shows each step with a screenshot.</p>
+        </div>
+        <div class="card">
+          <h3>With a paid plan, add the plugin</h3>
+          <p>Add the connector first. In the Claude desktop app, click <strong>Customize</strong>, <strong>Plugins</strong>, <strong>Add</strong>, then <strong>Add marketplace</strong>. Enter <code>jdzhrch/opencivicquery</code> and install OpenCivicQuery. In Claude Code, it takes two commands.</p>
+          <p>The plugin adds:</p>
+          <ul class="lines">
+            <li>a skill that teaches the assistant to turn your question into one it can count;</li>
+            <li>a list of where else to look when a record is out of reach;</li>
+            <li>CourtListener’s connector for court records. You sign in to it with a free CourtListener account.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="more">For Claude Code, ChatGPT, or live SF.gov results on Claude Desktop, see <a href="https://github.com/jdzhrch/Open-Civic-Query#install">Install</a> in the README. It’s still in early development, so things may change.</p>
+    </div>
   </section>
 </main>
 
 <footer class="wrap footer">
   <ul class="about">
-    <li>Made by Rongcheng Zhang. The code is on <a href="https://github.com/jdzhrch/Open-Civic-Query">GitHub</a> under the MIT License.</li>
+    <li>I made OpenCivicQuery. The code is on <a href="https://github.com/jdzhrch/Open-Civic-Query">GitHub</a> under the MIT License.</li>
     <li>I also made the <a href="https://local-news-source-guide-hmuaf333na-uw.a.run.app">Local news source guide</a>.</li>
   </ul>
 </footer>
+
+<p class="visually-hidden" role="status" id="copy-status"></p>
+<script>
+(function () {
+  var status = document.getElementById("copy-status");
+  function legacyCopy(text) {
+    var box = document.createElement("textarea");
+    box.value = text;
+    box.setAttribute("readonly", "");
+    box.style.position = "fixed";
+    box.style.opacity = "0";
+    document.body.appendChild(box);
+    box.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(box);
+    return ok;
+  }
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).catch(function () {
+        if (!legacyCopy(text)) { throw new Error("copy failed"); }
+      });
+    }
+    return legacyCopy(text) ? Promise.resolve() : Promise.reject(new Error("copy failed"));
+  }
+  document.querySelectorAll("button.copy").forEach(function (button) {
+    var source = document.getElementById(button.getAttribute("data-copy"));
+    if (!source) { return; }
+    var timer;
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      copyText(source.textContent.trim()).then(function () {
+        button.textContent = "Copied";
+        button.classList.add("is-copied");
+        status.textContent = "Copied";
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          button.textContent = "Copy";
+          button.classList.remove("is-copied");
+          status.textContent = "";
+        }, 2000);
+        button.focus();
+      }, function () {
+        button.focus();
+        var help = document.getElementById("copy-help");
+        if (help) { help.textContent = "Copy didn’t work. The address is selected, so press Ctrl+C or Command+C."; }
+        status.textContent = "Copy didn’t work. The address is selected.";
+        var range = document.createRange();
+        range.selectNodeContents(source);
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+    });
+  });
+})();
+</script>
 </body>
 </html>

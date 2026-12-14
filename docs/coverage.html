@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What OpenCivicQuery reads</title>
+<meta name="description" content="The records OpenCivicQuery reads, from city councils to Congress, and what it does when a record is out of reach.">
+<link rel="preload" href="fonts/SchibstedGrotesk-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap masthead">
+    <p class="site-name"><a href="./">OpenCivicQuery</a></p>
+    <nav class="tabs" aria-label="Pages">
+      <a href="coverage.html" class="tab" aria-current="page">Coverage</a>
+      <a href="walkthrough.html" class="tab">Walkthrough</a>
+      <a href="https://github.com/jdzhrch/Open-Civic-Query" class="tab">Code</a>
+    </nav>
+  </div>
+</header>
+
+<main class="bands">
+  <section class="band page-head" aria-labelledby="page-title">
+    <div class="wrap">
+      <p class="eyebrow">Coverage</p>
+      <h1 id="page-title">It reads these records, from city councils to Congress</h1>
+      <p class="section-lede">Each row is a question a reporter might ask, the records it reads to answer it, and where.</p>
+      <nav class="jump" aria-label="On this page">
+        <a href="#cities">Cities and counties</a>
+        <a href="#states">States</a>
+        <a href="#federal">Congress and federal</a>
+        <a href="#limits">When a record is out of reach</a>
+      </nav>
+    </div>
+  </section>
+
+  <div class="band coverage-tables">
+    <div class="wrap">
+      <table role="table" class="start-types coverage" id="cities">
+        <caption><h2>Cities and counties</h2></caption>
+        <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Your question</th><th scope="col" role="columnheader">The records it reads</th><th scope="col" role="columnheader">Where</th></tr></thead>
+        <tbody role="rowgroup">
+          <tr role="row"><th scope="row" role="rowheader">What did the council decide, and how did each member vote?</th><td role="cell" data-label="The records it reads">Meetings, agendas, each member’s recorded vote, laws and resolutions</td><td role="cell" data-label="Where">Cities and counties that publish meetings on Legistar, including San Francisco and New York City</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">How many 311 complaints, building permits, eviction notices, restaurant inspections or police incidents?</th><td role="cell" data-label="The records it reads">Datasets on government open data portals</td><td role="cell" data-label="Where">Hundreds of cities, counties, states and federal agencies on the Socrata platform. For San Francisco, New York City and Cook County, Ill., it documents how to count selected datasets.</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">Who is putting money into local politics?</th><td role="cell" data-label="The records it reads">Campaign contributions and spending, lobbyists, campaign consultants</td><td role="cell" data-label="Where">Cities that publish these on an open data portal. San Francisco’s are documented in the most detail.</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">Has someone already asked for this record?</th><td role="cell" data-label="The records it reads">Records requests others filed, with links to the documents released</td><td role="cell" data-label="Where">San Francisco. MuckRock requests in the places MuckRock covers, with the Claude Desktop extension and your own MuckRock account.</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">Who got a city contract, and for how much?</th><td role="cell" data-label="The records it reads">Registered and pending contracts</td><td role="cell" data-label="Where">New York City</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">What did an agency or commission announce, and what’s on its agenda?</th><td role="cell" data-label="The records it reads">The text of news and meeting pages on SF.gov, with links to their files; links to Budget and Legislative Analyst reports</td><td role="cell" data-label="Where">San Francisco. The public server uses a daily copy that covers nine agencies. The Claude Desktop extension reads every agency on SF.gov live.</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">What was said at the meeting?</th><td role="cell" data-label="The records it reads">Live captions of meeting videos, searchable by phrase, with timestamps. Check the video before you quote.</td><td role="cell" data-label="Where">San Francisco</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">What is the school board taking up?</th><td role="cell" data-label="The records it reads">Board of Education meetings and agendas</td><td role="cell" data-label="Where">San Francisco</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">How did voters decide?</th><td role="cell" data-label="The records it reads">Turnout and votes in each contest. Preliminary results are unofficial. In ranked-choice contests, the summary counts first choices, and the rounds decide the winner.</td><td role="cell" data-label="Where">San Francisco</td></tr>
+        </tbody>
+      </table>
+      <table role="table" class="start-types coverage" id="states">
+        <caption><h2>States</h2></caption>
+        <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Your question</th><th scope="col" role="columnheader">The records it reads</th><th scope="col" role="columnheader">Where</th></tr></thead>
+        <tbody role="rowgroup">
+          <tr role="row"><th scope="row" role="rowheader">Where does a state bill stand, who sponsored it, and how did members vote?</th><td role="cell" data-label="The records it reads">Bills, sponsors, every recorded action, roll-call votes</td><td role="cell" data-label="Where">All 50 states, D.C. and Puerto Rico</td></tr>
+        </tbody>
+      </table>
+      <table role="table" class="start-types coverage" id="federal">
+        <caption><h2>Congress and federal</h2></caption>
+        <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Your question</th><th scope="col" role="columnheader">The records it reads</th><th scope="col" role="columnheader">Where</th></tr></thead>
+        <tbody role="rowgroup">
+          <tr role="row"><th scope="row" role="rowheader">Where does a bill in Congress stand, and what does a bill say?</th><td role="cell" data-label="The records it reads">Sponsors, actions and votes on bills in Congress; the text of a bill’s newest version, in Congress or any state. Scanned bills may have no readable text.</td><td role="cell" data-label="Where">Congress and state legislatures</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">How did a federal court rule?</th><td role="cell" data-label="The records it reads">Opinions from selected federal courts, mostly from 2004 on</td><td role="cell" data-label="Where">Federal</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">What’s in a federal case file?</th><td role="cell" data-label="The records it reads">Dockets, filings and case law in CourtListener’s archive, with the plugin. A filing missing there may still be on PACER.</td><td role="cell" data-label="Where">Federal courts</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">Where did federal money go?</th><td role="cell" data-label="The records it reads">Federal contracts, grants, loans and other awards to direct recipients, with the amounts committed. Subawards aren’t included.</td><td role="cell" data-label="Where">Nationwide, by the state and county where the work is done</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">What did a company file with the SEC?</th><td role="cell" data-label="The records it reads">A list of the company’s filings, with links</td><td role="cell" data-label="Where">Federal</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">What does a nonprofit take in and spend?</th><td role="cell" data-label="The records it reads">IRS Form 990 filings, with totals where the IRS data has them</td><td role="cell" data-label="Where">Nationwide</td></tr>
+          <tr role="row"><th scope="row" role="rowheader">Who lives in an area, and which district is an address in?</th><td role="cell" data-label="The records it reads">American Community Survey 5-year estimates; the census tract and districts of an address</td><td role="cell" data-label="Where">Nationwide</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <section class="band band-alt" id="limits" aria-labelledby="limits-title">
+    <div class="wrap">
+      <p class="eyebrow">Out of reach</p>
+      <h2 class="band-title" id="limits-title">When a record is out of reach, it says so and tells you where else to look</h2>
+      <div class="cards cards-2">
+        <div class="card">
+          <h3>What it can’t reach</h3>
+          <ul class="lines">
+            <li>Records that aren’t online. A committee may record the result of a vote and not how each member voted.</li>
+            <li>Records behind a fee or a login, such as dockets on PACER. State court websites and private databases too.</li>
+            <li>Open data on other platforms, including Boston, Washington, D.C., Philadelphia, Denver, Baltimore, San Jose, Los Angeles County, California and Massachusetts.</li>
+            <li>The text of state and city codes.</li>
+            <li>What’s inside most documents. For agendas, reports and released records, it gives you the link and doesn’t read the file.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>What it does instead</h3>
+          <ul class="lines">
+            <li>It says what’s missing. A cut-off result is marked partial. An empty result comes with a reminder: no record found doesn’t mean nothing happened.</li>
+            <li>When a field’s meaning is unclear, it drafts a question you can send to the agency that publishes the data.</li>
+            <li>With the plugin, it also points you on, in this order:
+              <ol>
+                <li>For San Francisco, whether someone already got the record through a records request.</li>
+                <li>Other tools that say they cover the record, with how to get access and the published price.</li>
+                <li>The source itself: the agency’s website, its records request channel or its press office. For San Francisco, the list covers 59 agencies.</li>
+              </ol>
+              It says it hasn’t searched these places itself. The list has more than 60 entries, each with its source and the date it was checked.
+            </li>
+          </ul>
+        </div>
+      </div>
+      <p class="more">An example: <a href="walkthrough.html#:~:text=Step%205.">Step 5 of the walkthrough</a> asks how each committee member voted.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap footer">
+  <ul class="about">
+    <li>I made OpenCivicQuery. The code is on <a href="https://github.com/jdzhrch/Open-Civic-Query">GitHub</a> under the MIT License.</li>
+    <li>I also made the <a href="https://local-news-source-guide-hmuaf333na-uw.a.run.app">Local news source guide</a>.</li>
+  </ul>
+</footer>
+</body>
+</html>
