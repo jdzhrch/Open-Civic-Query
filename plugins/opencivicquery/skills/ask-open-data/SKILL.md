@@ -7,7 +7,7 @@ description: "Answers reporters' questions from government records, with the cou
 
 ## What OpenCivicQuery offers
 
-**What it gives you.** Figures and facts taken straight from government records, not from news coverage. Each answer states the counting rule behind its figures and comes with evidence an editor can check: the exact query, a link to the live source, and a saved copy of the rows that can be kept for publication. When a record is out of reach, it says so, and says where else to look.
+**What it gives you.** Figures and facts come straight from government records. Each answer states the counting rule behind its figures and comes with evidence an editor can check: the exact query, a link to the live source, and a saved copy of the rows that can be kept for publication. When a record is out of reach, it says so, and says where else to look.
 
 **What it can look up.**
 
@@ -37,7 +37,7 @@ The people you are talking to are reporters. Most of them do not work with data 
 
 Use the OpenCivicQuery tools as soon as the request holds enough to start a search. You can recognize them because they include `list_source_packs`. Another connector with similar tool names, such as a newsroom's own CivicQuery, is a different service with different coverage and rules. Never use it for this skill, and never offer it as a stand-in. The one other connector this skill uses is CourtListener, and only for court records, as described below.
 
-If the OpenCivicQuery tools are missing from this conversation, say: "The OpenCivicQuery connection is not active here. Add a custom connector with the URL https://opencivicquery-1040721507408.us-west1.run.app/mcp and no authentication, then connect it under Customize, Connectors. On a Claude Team or Enterprise plan, an Owner adds the connector in Organization settings, Connectors, and members then connect it. Then ask me again." Then stop.
+If the OpenCivicQuery tools are missing from this conversation, say: "The OpenCivicQuery connection is not active here. In Claude's left sidebar, click Plugins, then Add, then Add custom connector. Paste the URL https://opencivicquery-1040721507408.us-west1.run.app/mcp, click Continue, and click Add. The sign-in method is No sign-in. On a Claude Team or Enterprise plan, an Owner adds the connector in Organization settings, Connectors, and members then connect it. Then ask me again." Then stop.
 
 Do not answer from training data, from web results, or from your memory of what a portal contains. A civic number you invented looks exactly like a real one to a reporter, and it can reach print. "I cannot reach the agency's data right now" is always the better answer.
 

@@ -24,11 +24,7 @@
   <h1 class="page-title">One real session with OpenCivicQuery</h1>
   <p class="back"><a href="./">Back to OpenCivicQuery</a></p>
   <div class="walkthrough">
-<!-- walkthrough:start
-     Made from docs/walkthrough.md, the one original of the walkthrough. Edit the Markdown,
-     not this part. To rebuild it, run scripts/copy_walkthrough.py in the Local news source
-     guide repo (github.com/jdzhrch/local-news-source-guide), then paste its
-     templates/walkthrough.html here with /static/walkthrough/ changed to walkthrough/. -->
+<!-- walkthrough:start -->
 <h2>OpenCivicQuery walkthrough: one ordinance, five questions</h2>
 <p>This page shows one real session. A reporter opens a new free Claude account, connects OpenCivicQuery, and asks five questions about one San Francisco ordinance: file 261104, on evictions due to nuisance. Every answer below is a screenshot from that session.</p>
 <p>OpenCivicQuery finds the records and the figures. Claude writes the answer and draws the chart.</p>
@@ -61,27 +57,27 @@
 <p><img src="walkthrough/01-1-approval-prompt.jpg" alt="Claude asks to use Search legislation from OpenCivicQuery" width="506" height="891" loading="lazy" decoding="async" /></p>
 </li>
 </ol>
-<p><sub>Optional: to stop these prompts, open OpenCivicQuery’s Permissions page and set Read-only tools to Always allow (<a href="walkthrough/00-8-read-only-always-allow.jpg">screenshot</a>). If you leave a prompt unanswered, the question times out (<a href="walkthrough/01-2-approval-timed-out.jpg">screenshot</a>).</sub></p>
+<p><sub>Optional: to stop these prompts, open OpenCivicQuery’s Permissions page (in the left sidebar, click <strong>Plugins</strong>, then <strong>OpenCivicQuery</strong>, then <strong>Permissions</strong>) and set Read-only tools to Always allow (<a href="walkthrough/00-8-read-only-always-allow.jpg">screenshot</a>). If you leave a prompt unanswered, the question times out (<a href="walkthrough/01-2-approval-timed-out.jpg">screenshot</a>).</sub></p>
 <p>How to tell it worked: the line at the top of each answer shows that Claude used OpenCivicQuery, for example “Used OpenCivicQuery integration” or “Query dataset.”</p>
 <h3>Step 1. Where the ordinance stands: it cleared committee and awaits a final vote</h3>
 <p>Ask:</p>
 <pre><code>Where does San Francisco's proposed ordinance on evictions due to nuisance (file 261104) stand at the Board of Supervisors, and who sponsored it?
 </code></pre>
-<p><strong>What you’ll see.</strong> The ordinance has cleared committee. Legistar lists its status as “Final Passage, Consent,” and there is no final vote yet. The answer names four sponsors: Supervisors Myrna Melgar, Danny Sauter, Jackie Fielder and Chyanne Chen. It sums up what the ordinance does and lists its history from Oct. 6 to Dec. 1. The Dec. 1 entry has no action recorded.</p>
+<p><strong>What you’ll see.</strong> The ordinance has cleared committee. Legistar, the meeting system many cities and counties use, lists its status as “Final Passage, Consent,” and there is no final vote yet. The answer names four sponsors: Supervisors Myrna Melgar, Danny Sauter, Jackie Fielder and Chyanne Chen. It sums up what the ordinance does and lists its history from Oct. 6 to Dec. 1. The Dec. 1 entry has no action recorded.</p>
 <p><img src="walkthrough/02-1-ordinance-answer-top.jpg" alt="Claude’s answer on the status and sponsors of file 261104" width="506" height="891" loading="lazy" decoding="async" /></p>
-<p><strong>What to check.</strong> The source is the Board’s public Legistar pages at sfgov.legistar.com. Legistar gives no update time, so the date in the answer is the day the tool read the pages. The answer links to the file’s page and gives an evidence snapshot.</p>
+<p><strong>What to check.</strong> The source is the Board’s public Legistar pages at sfgov.legistar.com. Legistar gives no update time, so the date in the answer is the day the tool read the pages. The answer links to the file’s page and gives an evidence snapshot, a saved copy of the records the tool read.</p>
 <h3>Step 2. What people said at the hearing: quotes with timestamps you can check</h3>
 <p>Ask:</p>
 <pre><code>What did supervisors and members of the public say about this ordinance at the Land Use and Transportation Committee hearing on Nov. 16? Give me a few quotes with timestamps I can check against the video.
 </code></pre>
-<p><strong>What you’ll see.</strong> Claude finds the hearing video on SFGovTV. It runs 3 hours and 39 minutes. The word “nuisance” comes up in 25 caption passages. Claude sorts the quotes into opening remarks, opposition or concerns, and support. Each quote has a timestamp. In the opening remarks, a speaker says nuisance petitions rose 41% in one year.</p>
+<p><strong>What you’ll see.</strong> Claude finds the hearing video on SFGovTV, San Francisco’s government TV channel. It runs 3 hours and 39 minutes. The word “nuisance” comes up in 25 caption passages. Claude sorts the quotes into opening remarks, opposition or concerns, and support. Each quote has a timestamp. In the opening remarks, a speaker says nuisance petitions rose 41% in one year.</p>
 <p><img src="walkthrough/03-1-hearing-answer-top.jpg" alt="Claude’s answer with quotes and timestamps from the Nov. 16 hearing" width="506" height="891" loading="lazy" decoding="async" /></p>
 <p><strong>What to check.</strong> The source is the video’s caption file. Captions are unverified and in all caps, and they rarely name the speaker. Claude names a speaker only when the captions do. Before you quote anyone, open the video at the timestamp and listen.</p>
-<h3>Step 3. A check of the 41%: city data shows a rise of about 29%, from 326 to 420 notices</h3>
+<h3>Step 3. The 41% beside city notice data: a rise of about 29%, from 326 to 420 notices</h3>
 <p>Ask:</p>
 <pre><code>Speakers cited a 41% rise in nuisance evictions. Using the city's eviction notice data, how many nuisance eviction notices were filed with the Rent Board in fiscal year 2024-25 versus 2025-26?
 </code></pre>
-<p><strong>What you’ll see.</strong> 326 notices in fiscal year 2024-25 and 420 in 2025-26, a rise of about 29%. Claude lists three possible reasons for the gap with the 41% and doesn’t pick one. It suggests you get the Rent Board’s own report or ask its staff before you publish either number.</p>
+<p><strong>What you’ll see.</strong> 326 notices in fiscal year 2024-25 and 420 in 2025-26, a rise of about 29%. Petitions and notices may not count the same thing. Claude lists three possible reasons for the gap with the 41% and doesn’t pick one. It suggests you get the Rent Board’s own report or ask its staff before you publish either number.</p>
 <p><img src="walkthrough/04-1-data-check-top.jpg" alt="Claude’s answer: 326 and 420 nuisance notices" width="506" height="891" loading="lazy" decoding="async" /></p>
 <p><strong>What to check.</strong> The source is the Eviction Notices dataset on DataSF, the city’s open data portal. Each count is a notice filed with the Rent Board. A notice doesn’t mean the tenant was evicted. The 29% is Claude’s own math, and it shows the formula. At the bottom, the answer gives the full query, a link to run it yourself and an evidence snapshot.</p>
 <p><img src="walkthrough/04-3-data-check-query-evidence.jpg" alt="The bottom of the answer: source, query, live link and evidence snapshot" width="506" height="891" loading="lazy" decoding="async" /></p>
@@ -110,7 +106,6 @@
 <ul>
 <li>It ran on Dec. 12, 2026, in a new free Claude account, with Sonnet 5.5.</li>
 <li>The questions never named the tool. Claude chose OpenCivicQuery on its own.</li>
-<li>I reran the seven yearly figures directly against the city data. They matched Claude’s answer.</li>
 <li>This session did not pin a snapshot.</li>
 </ul>
 <p>To use OpenCivicQuery in Claude Desktop, Claude Code or ChatGPT, see <a href="https://github.com/jdzhrch/Open-Civic-Query#install" target="_blank" rel="noopener noreferrer">Install</a> in the README.</p>
@@ -121,7 +116,7 @@
 <footer class="wrap footer">
   <ul class="about">
     <li>I made OpenCivicQuery. The code is on <a href="https://github.com/jdzhrch/Open-Civic-Query">GitHub</a> under the MIT License.</li>
-    <li>I also made the <a href="https://local-news-source-guide-hmuaf333na-uw.a.run.app">Local news source guide</a>.</li>
+    <li>I also made the <a href="https://local-news-source-guide-1040721507408.us-west1.run.app">Local news source guide</a>.</li>
   </ul>
 </footer>
 </body>

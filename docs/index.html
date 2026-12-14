@@ -60,7 +60,7 @@
               <tr role="row"><th scope="row" role="rowheader">What was counted</th><td role="cell">Eviction notices filed with the Rent Board that check the nuisance ground, in the <a href="https://data.sf.gov/d/5cei-gny5">Eviction Notices</a> dataset on DataSF, which reports an update time of Dec. 12, 2026, 13:25 UTC. A notice doesn’t mean the tenant was evicted.</td></tr>
               <tr role="row"><th scope="row" role="rowheader">Complete?</th><td role="cell">Yes. The query returned its full result. That doesn’t show the source holds every notice up to its update time.</td></tr>
               <tr role="row"><th scope="row" role="rowheader">Query</th><td role="cell"><details><summary>Show the query</summary><code>SELECT case(file_date &gt;= '2024-07-01T00:00:00' AND file_date &lt; '2025-07-01T00:00:00', 'FY2024-25', file_date &gt;= '2025-07-01T00:00:00' AND file_date &lt; '2026-07-01T00:00:00', 'FY2025-26', true, 'other') AS fiscal_year, count(*) AS notices WHERE nuisance = true AND file_date &gt;= '2024-07-01T00:00:00' AND file_date &lt; '2026-07-01T00:00:00' GROUP BY fiscal_year ORDER BY fiscal_year LIMIT 1001</code></details></td></tr>
-              <tr role="row"><th scope="row" role="rowheader">Run it again</th><td role="cell"><a href="https://data.sf.gov/resource/5cei-gny5.json?%24query=SELECT+case%28file_date+%3E%3D+%272024-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272025-07-01T00%3A00%3A00%27%2C+%27FY2024-25%27%2C+file_date+%3E%3D+%272025-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272026-07-01T00%3A00%3A00%27%2C+%27FY2025-26%27%2C+true%2C+%27other%27%29+AS+fiscal_year%2C+count%28%2A%29+AS+notices+WHERE+nuisance+%3D+true+AND+file_date+%3E%3D+%272024-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272026-07-01T00%3A00%3A00%27+GROUP+BY+fiscal_year+ORDER+BY+fiscal_year+LIMIT+1001">Run this query on the city’s portal</a>. I ran it again on Dec. 13 and got the same counts.</td></tr>
+              <tr role="row"><th scope="row" role="rowheader">Run it again</th><td role="cell"><a href="https://data.sf.gov/resource/5cei-gny5.json?%24query=SELECT+case%28file_date+%3E%3D+%272024-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272025-07-01T00%3A00%3A00%27%2C+%27FY2024-25%27%2C+file_date+%3E%3D+%272025-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272026-07-01T00%3A00%3A00%27%2C+%27FY2025-26%27%2C+true%2C+%27other%27%29+AS+fiscal_year%2C+count%28%2A%29+AS+notices+WHERE+nuisance+%3D+true+AND+file_date+%3E%3D+%272024-07-01T00%3A00%3A00%27+AND+file_date+%3C+%272026-07-01T00%3A00%3A00%27+GROUP+BY+fiscal_year+ORDER+BY+fiscal_year+LIMIT+1001">Run this query on the city’s portal</a>.</td></tr>
               <tr role="row"><th scope="row" role="rowheader">Saved copy</th><td role="cell">The query and its two result rows, saved as a snapshot. The public server keeps it for 90 days. Ask Claude to pin it before you publish.</td></tr>
             </tbody>
           </table>
@@ -96,7 +96,7 @@
         <div class="card">
           <h3>Congress and federal</h3>
           <ul class="lines">
-            <li>Sponsors, actions and votes on bills in Congress<span class="where">From LegiScan</span></li>
+            <li>Sponsors, actions and votes on bills in Congress, and the text of a bill’s newest version<span class="where">From LegiScan</span></li>
             <li>Opinions from selected federal courts, mostly from 2004 on<span class="where">From GovInfo, the U.S. Government Publishing Office’s site</span></li>
             <li>Federal contracts, grants, loans and other awards to direct recipients, with the amounts committed. Subawards aren’t included.<span class="where">From USAspending.gov</span></li>
             <li>IRS Form 990 filings, with totals where the IRS data has them<span class="where">From ProPublica’s Nonprofit Explorer, which republishes IRS records</span></li>
@@ -110,17 +110,17 @@
   <section class="band band-alt" id="start" aria-labelledby="start-title">
     <div class="wrap">
       <p class="eyebrow">How to start</p>
-      <h2 class="band-title" id="start-title">A free account is enough</h2>
+      <h2 class="band-title" id="start-title">Start with a free account</h2>
       <div class="cards cards-2">
         <div class="card">
           <h3>Paste the address</h3>
-          <p>In Claude, add a custom connector and paste <a href="#hero-title">the address at the top</a>. Then ask your question in a new chat. The first time, Claude asks before it uses a tool.</p>
+          <p>In Claude’s left sidebar, click <strong>Plugins</strong>, then <strong>Add</strong>, then <strong>Add custom connector</strong>. Paste <a href="#hero-title">the address at the top</a>, click <strong>Continue</strong>, then click <strong>Add</strong>. Then ask your question in a new chat. The first time, Claude asks before it uses a tool.</p>
           <p>On a Team or Enterprise plan, an owner adds the connector for the organization first.</p>
           <p><a href="walkthrough.html">The walkthrough</a> shows each step with a screenshot.</p>
         </div>
         <div class="card">
           <h3>With a paid plan, add the plugin</h3>
-          <p>Add the connector first. In the Claude desktop app, click <strong>Customize</strong>, <strong>Plugins</strong>, <strong>Add</strong>, then <strong>Add marketplace</strong>. Enter <code>jdzhrch/opencivicquery</code> and install OpenCivicQuery. In Claude Code, it takes two commands.</p>
+          <p>Add the connector first. In the Claude desktop app’s left sidebar, click <strong>Plugins</strong>, then <strong>Add</strong>, then <strong>Add marketplace</strong>. Enter <code>jdzhrch/Open-Civic-Query</code> and install OpenCivicQuery. In Claude Code, it takes two commands.</p>
           <p>The plugin adds:</p>
           <ul class="lines">
             <li>a skill that teaches the assistant to turn your question into one it can count;</li>
@@ -129,7 +129,7 @@
           </ul>
         </div>
       </div>
-      <p class="more">For Claude Code, ChatGPT, or live SF.gov results on Claude Desktop, see <a href="https://github.com/jdzhrch/Open-Civic-Query#install">Install</a> in the README. It’s still in early development, so things may change.</p>
+      <p class="more">For Claude Code or ChatGPT, see <a href="https://github.com/jdzhrch/Open-Civic-Query#install">Install</a> in the README. For live SF.gov results on Claude Desktop, see <a href="https://github.com/jdzhrch/Open-Civic-Query#sfgov-on-claude-desktop">SF.gov on Claude Desktop</a>. It’s still in early development, so things may change.</p>
     </div>
   </section>
 </main>
@@ -137,7 +137,7 @@
 <footer class="wrap footer">
   <ul class="about">
     <li>I made OpenCivicQuery. The code is on <a href="https://github.com/jdzhrch/Open-Civic-Query">GitHub</a> under the MIT License.</li>
-    <li>I also made the <a href="https://local-news-source-guide-hmuaf333na-uw.a.run.app">Local news source guide</a>.</li>
+    <li>I also made the <a href="https://local-news-source-guide-1040721507408.us-west1.run.app">Local news source guide</a>.</li>
   </ul>
 </footer>
 

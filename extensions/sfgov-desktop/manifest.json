@@ -11,10 +11,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/jdzhrch/opencivicquery.git"
+    "url": "https://github.com/jdzhrch/Open-Civic-Query.git"
   },
-  "homepage": "https://github.com/jdzhrch/opencivicquery#sfgov-on-claude-desktop",
-  "support": "https://github.com/jdzhrch/opencivicquery/issues",
+  "homepage": "https://github.com/jdzhrch/Open-Civic-Query#sfgov-on-claude-desktop",
+  "support": "https://github.com/jdzhrch/Open-Civic-Query/issues",
   "server": {
     "type": "uv",
     "entry_point": "server.py",

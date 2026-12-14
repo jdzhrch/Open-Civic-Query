@@ -65,7 +65,7 @@ async def test_the_default_identity_names_the_project_and_its_public_repository(
         "GET", "https://fixed.example/data"
     )
 
-    expected = f"OpenCivicQuery/{__version__} (+https://github.com/jdzhrch/opencivicquery)"
+    expected = f"OpenCivicQuery/{__version__} (+https://github.com/jdzhrch/Open-Civic-Query)"
     assert [request.headers["User-Agent"] for request in sent] == [expected]
     pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
     assert tomllib.loads(pyproject.read_text())["project"]["urls"]["Repository"] == PROJECT_URL

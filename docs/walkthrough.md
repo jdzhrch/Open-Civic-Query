@@ -32,7 +32,7 @@ OpenCivicQuery finds the records and the figures. Claude writes the answer and d
 
    ![Claude asks to use Search legislation from OpenCivicQuery](walkthrough/01-1-approval-prompt.jpg)
 
-<sub>Optional: to stop these prompts, open OpenCivicQuery’s Permissions page and set Read-only tools to Always allow ([screenshot](walkthrough/00-8-read-only-always-allow.jpg)). If you leave a prompt unanswered, the question times out ([screenshot](walkthrough/01-2-approval-timed-out.jpg)).</sub>
+<sub>Optional: to stop these prompts, open OpenCivicQuery’s Permissions page (in the left sidebar, click **Plugins**, then **OpenCivicQuery**, then **Permissions**) and set Read-only tools to Always allow ([screenshot](walkthrough/00-8-read-only-always-allow.jpg)). If you leave a prompt unanswered, the question times out ([screenshot](walkthrough/01-2-approval-timed-out.jpg)).</sub>
 
 How to tell it worked: the line at the top of each answer shows that Claude used OpenCivicQuery, for example “Used OpenCivicQuery integration” or “Query dataset.”
 
@@ -44,11 +44,11 @@ Ask:
 Where does San Francisco's proposed ordinance on evictions due to nuisance (file 261104) stand at the Board of Supervisors, and who sponsored it?
 ```
 
-**What you’ll see.** The ordinance has cleared committee. Legistar lists its status as “Final Passage, Consent,” and there is no final vote yet. The answer names four sponsors: Supervisors Myrna Melgar, Danny Sauter, Jackie Fielder and Chyanne Chen. It sums up what the ordinance does and lists its history from Oct. 6 to Dec. 1. The Dec. 1 entry has no action recorded.
+**What you’ll see.** The ordinance has cleared committee. Legistar, the meeting system many cities and counties use, lists its status as “Final Passage, Consent,” and there is no final vote yet. The answer names four sponsors: Supervisors Myrna Melgar, Danny Sauter, Jackie Fielder and Chyanne Chen. It sums up what the ordinance does and lists its history from Oct. 6 to Dec. 1. The Dec. 1 entry has no action recorded.
 
 ![Claude’s answer on the status and sponsors of file 261104](walkthrough/02-1-ordinance-answer-top.jpg)
 
-**What to check.** The source is the Board’s public Legistar pages at sfgov.legistar.com. Legistar gives no update time, so the date in the answer is the day the tool read the pages. The answer links to the file’s page and gives an evidence snapshot.
+**What to check.** The source is the Board’s public Legistar pages at sfgov.legistar.com. Legistar gives no update time, so the date in the answer is the day the tool read the pages. The answer links to the file’s page and gives an evidence snapshot, a saved copy of the records the tool read.
 
 ## Step 2. What people said at the hearing: quotes with timestamps you can check
 
@@ -58,13 +58,13 @@ Ask:
 What did supervisors and members of the public say about this ordinance at the Land Use and Transportation Committee hearing on Nov. 16? Give me a few quotes with timestamps I can check against the video.
 ```
 
-**What you’ll see.** Claude finds the hearing video on SFGovTV. It runs 3 hours and 39 minutes. The word “nuisance” comes up in 25 caption passages. Claude sorts the quotes into opening remarks, opposition or concerns, and support. Each quote has a timestamp. In the opening remarks, a speaker says nuisance petitions rose 41% in one year.
+**What you’ll see.** Claude finds the hearing video on SFGovTV, San Francisco’s government TV channel. It runs 3 hours and 39 minutes. The word “nuisance” comes up in 25 caption passages. Claude sorts the quotes into opening remarks, opposition or concerns, and support. Each quote has a timestamp. In the opening remarks, a speaker says nuisance petitions rose 41% in one year.
 
 ![Claude’s answer with quotes and timestamps from the Nov. 16 hearing](walkthrough/03-1-hearing-answer-top.jpg)
 
 **What to check.** The source is the video’s caption file. Captions are unverified and in all caps, and they rarely name the speaker. Claude names a speaker only when the captions do. Before you quote anyone, open the video at the timestamp and listen.
 
-## Step 3. A check of the 41%: city data shows a rise of about 29%, from 326 to 420 notices
+## Step 3. The 41% beside city notice data: a rise of about 29%, from 326 to 420 notices
 
 Ask:
 
@@ -72,7 +72,7 @@ Ask:
 Speakers cited a 41% rise in nuisance evictions. Using the city's eviction notice data, how many nuisance eviction notices were filed with the Rent Board in fiscal year 2024-25 versus 2025-26?
 ```
 
-**What you’ll see.** 326 notices in fiscal year 2024-25 and 420 in 2025-26, a rise of about 29%. Claude lists three possible reasons for the gap with the 41% and doesn’t pick one. It suggests you get the Rent Board’s own report or ask its staff before you publish either number.
+**What you’ll see.** 326 notices in fiscal year 2024-25 and 420 in 2025-26, a rise of about 29%. Petitions and notices may not count the same thing. Claude lists three possible reasons for the gap with the 41% and doesn’t pick one. It suggests you get the Rent Board’s own report or ask its staff before you publish either number.
 
 ![Claude’s answer: 326 and 420 nuisance notices](walkthrough/04-1-data-check-top.jpg)
 
@@ -120,7 +120,6 @@ Snapshots are temporary at first. Before you publish, ask Claude to pin the snap
 
 - It ran on Dec. 12, 2026, in a new free Claude account, with Sonnet 5.5.
 - The questions never named the tool. Claude chose OpenCivicQuery on its own.
-- I reran the seven yearly figures directly against the city data. They matched Claude’s answer.
 - This session did not pin a snapshot.
 
 To use OpenCivicQuery in Claude Desktop, Claude Code or ChatGPT, see [Install](../README.md#install) in the README.

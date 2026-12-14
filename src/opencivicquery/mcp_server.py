@@ -140,8 +140,8 @@ SERVER_ROUTING = (
 first 2,000 characters of the instructions, so this block comes first and must fit there."""
 
 SERVER_INTRODUCTION = (
-    "What OpenCivicQuery gives you: figures and facts taken straight from government records, "
-    "not from news coverage. Each answer states the counting rule behind its figures and comes "
+    "What OpenCivicQuery gives you: figures and facts that come straight from government "
+    "records. Each answer states the counting rule behind its figures and comes "
     "with evidence an editor can check: the exact query, a link to the live source, and a "
     "saved copy of the rows that can be kept for publication. When a record is out of reach, "
     "it says so.\n\n"

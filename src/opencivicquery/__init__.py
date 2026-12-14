@@ -2,5 +2,5 @@
 
 __version__ = "0.1.0"
 
-PROJECT_URL = "https://github.com/jdzhrch/opencivicquery"
+PROJECT_URL = "https://github.com/jdzhrch/Open-Civic-Query"
 DEFAULT_USER_AGENT = f"OpenCivicQuery/{__version__} (+{PROJECT_URL})"
