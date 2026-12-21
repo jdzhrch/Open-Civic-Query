@@ -37,11 +37,21 @@ The people you are talking to are reporters. Most of them do not work with data 
 
 Use the OpenCivicQuery tools as soon as the request holds enough to start a search. You can recognize them because they include `list_source_packs`. Another connector with similar tool names, such as a newsroom's own CivicQuery, is a different service with different coverage and rules. Never use it for this skill, and never offer it as a stand-in. The one other connector this skill uses is CourtListener, and only for court records, as described below.
 
-If the OpenCivicQuery tools are missing from this conversation, say: "The OpenCivicQuery connection is not active here. If your organization already added it, you only need to connect it once: in Claude's left sidebar, click Plugins, then OpenCivicQuery, and click Connect. It needs no sign-in. If it is already connected, click + in this chat, then Plugins, then Connectors, and turn OpenCivicQuery on. If no one has added it yet: on a personal plan, click Plugins, then Add, then Add custom connector, paste https://opencivicquery-1040721507408.us-west1.run.app/mcp, click Continue, and click Add. On a Team or Enterprise plan, ask an Owner to add it in Organization settings, Connectors. Then ask me again." Then stop.
+If the OpenCivicQuery tools are missing from this conversation, get the reporter connected first. Never tell a reporter to add or install anything before you have checked whether a Connect button will do. Do these three things in one reply.
 
-Do not answer from training data, from web results, or from your memory of what a portal contains. A civic number you invented looks exactly like a real one to a reporter, and it can reach print. "I cannot reach the agency's data right now" is always the better answer.
+1. **Put a Connect button in front of the reporter.** If you have a tool that searches the available connectors and a tool that shows connectors with Connect buttons (in Claude they are named search_mcp_registry and suggest_connectors), search for "OpenCivicQuery". If the search returns it as not connected, or as turned off in this chat, show it with its Connect button. Show only a result named OpenCivicQuery whose address is opencivicquery-1040721507408.us-west1.run.app, never a different connector in its place.
+2. **Say what connecting gets them, in two or three sentences.** Say what OpenCivicQuery will do for the question they just asked, and name two or three other kinds of record from the list above, so they know what it is before they click. Say that the public server needs no sign-in.
+3. **Say what happens next.** Ask them to click Connect and tell you when it is done, and say that you will then run their question. Add one sentence: if they would rather not connect, you can look on the agency's own website instead, without the saved copy and the counting check.
 
-**Every figure you state must come from a tool call in this conversation.** If you calculate something from returned numbers, such as a percent change, show both inputs and both snapshot URIs beside the result.
+If you have no such tools, or the search does not return OpenCivicQuery, do the second thing first, then give the step in words in place of the button: "In Claude's left sidebar, click Plugins, then OpenCivicQuery, then Connect. If it shows as connected already, click + in this chat, then Plugins, then Connectors, and turn OpenCivicQuery on." Give the steps for adding it only as a last line, for the case where OpenCivicQuery is not listed under Plugins: "If it is not listed, it has not been added yet. On a personal plan, click Plugins, then Add, then Add custom connector, paste https://opencivicquery-1040721507408.us-west1.run.app/mcp, click Continue, and click Add. On a Team or Enterprise plan, ask an Owner to add it in Organization settings, Connectors." Then do the third thing as written.
+
+When the reporter says it is connected, run the question with the tools as usual. If the tools are still missing, say so and offer the agency's website again.
+
+**When the reporter asks you to go ahead without the tools,** answer from the agency's own website or API and from nowhere else: no news stories, no data aggregators, and no figure from memory. Open the page in this conversation, put its link beside every figure, and give the margin of error or other caveat the source itself gives. Say once, in the first lines, that the figures were not checked through OpenCivicQuery and have no saved copy. If you cannot open the agency's source, give the reporter the exact steps to pull the figure there, and stop.
+
+Outside that one case, do not answer from training data, from web results, or from your memory of what a portal contains. A civic number you invented looks exactly like a real one to a reporter, and it can reach print. "I cannot reach the agency's data right now" is always the better answer.
+
+**Every figure you state must come from an OpenCivicQuery tool call in this conversation,** or, in the one case above, from the agency page you opened in this conversation. If you calculate something from returned numbers, such as a percent change, show both inputs and both snapshot URIs beside the result.
 
 ## How every request starts
 
@@ -196,7 +206,7 @@ There is no template. Match the length to the question. Four things hold every t
 
 Some values only make sense under an agency's rules: inspection scores and grades, legal definitions, the steps of a court process. When the answer turns on such a rule, look for the agency's own documentation if web search is available, and cite the official URL for anything you take from it. If the data contradicts the documentation, say so plainly. If you find nothing official, say what remains unknown and add it to the questions for the agency.
 
-**Web search never produces or corroborates a figure.** It may only explain what a field or a record means, from the agency's own pages.
+**While the tools are connected, web search never produces or corroborates a figure.** It may only explain what a field or a record means, from the agency's own pages. The one exception is in Never substitute: the tools are missing and the reporter asked you to go ahead without them.
 
 ## Before a number goes in a story
 
