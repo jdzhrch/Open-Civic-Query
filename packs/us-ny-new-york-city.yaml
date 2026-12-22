@@ -73,9 +73,15 @@ datasets:
     zip: eviction_zip  # official
   # official: docket_number is "assigned by the City Marshal upon case intake".
   # checked 2026-10-26: docket 108472 appeared on 5 rows with 5 different marshals and 5 dates.
-  counting_guidance: Count executed evictions with count(*). residential_commercial_ind takes the values
-    Residential and Commercial; filter on Residential for housing evictions. Do not count distinct docket_number
-    values, because the same docket number appears on rows with different marshals and dates.
+  # checked 2026-12-14: 138,697 rows held 126,720 distinct court_index_number values; 8,922 rows fell in
+  # 4,369 pairs of court_index_number and executed_date found on more than one row, and in 4,197 of those
+  # pairs every row had its own docket_number.
+  counting_guidance: count(*) counts marshal eviction records, not court cases. Report it as executed
+    eviction records. residential_commercial_ind takes the values Residential and Commercial; filter on
+    Residential for housing evictions. Do not count distinct docket_number values, because the same docket
+    number appears on rows with different marshals and dates. The same court_index_number and executed_date
+    can appear on several rows with different docket numbers, so check repeated pairs before you call a
+    row count a count of evictions or of cases.
   caveats:
   - The dataset lists executed evictions in the five boroughs from 2017 on. Data before January 1, 2017
     is not available.  # official: dataset description
@@ -83,6 +89,10 @@ datasets:
   - eviction_possession separates an eviction, where the tenant and property are removed, from a legal
     possession, where the tenant is removed and the property stays with the landlord as bailee. On 2026-10-27,
     132,849 of 136,185 rows were possessions.  # official: field description; checked 2026-10-27
+  - court_index_number is written in more than one form. On 2026-12-14, three rows for the same address
+    and apartment, all executed on 2025-04-08 by the same marshal, carried the index numbers 0338909/23,
+    338909/23, and B338909/23 and three different docket numbers. Exact matches on court_index_number miss
+    the other forms.  # checked 2026-12-14: query on court_index_number in those three forms
 - dataset_id: jz4z-kudi
   name: OATH Hearings Division Case Status
   # official: dataset description ("The summonses listed in this dataset are issued and filed at the
@@ -142,8 +152,10 @@ datasets:
   # checked 2026-11-20: 74,062 distinct buildingid values; casetype 'Tenant Action' had 111,974 rows and
   # 'Heat and Hot Water' 60,923; 6,779 rows had casestatus 'PENDING'; all 2,750 'CONH' rows, and only
   # those rows, had a casestatus other than CLOSED or PENDING, in 1,598 distinct labels.
+  # checked 2026-12-14: 14 casetype labels, among them 'Heat and Hot Water' and 'Heat Supplemental Cases'.
   counting_guidance: Count cases with count(*) and buildings with count(distinct buildingid). Group or
-    filter by casetype to separate kinds of case, such as 'Tenant Action' and 'Heat and Hot Water'. For
+    filter by casetype to separate kinds of case, such as 'Tenant Action' and 'Heat and Hot Water'; heat
+    cases also carry the label 'Heat Supplemental Cases', and tenant actions 'Tenant Action/Harrassment'. For
     counts by year, use caseopendate and exclude empty values. casestatus is CLOSED or PENDING on every row
     except the casetype 'CONH' rows, which hold labels such as 'GRANTED - 10/20/2006'.
   caveats:
@@ -151,6 +163,9 @@ datasets:
     a party. Two casetype labels name tenant actions, 'Tenant Action' (111,974 rows on 2026-11-20) and
     'Tenant Action/Harrassment' (23,281 rows), so a filter on one label leaves out the other. Name each
     label a figure includes.  # official: dataset description; checked 2026-11-20
+  - Two casetype labels name heat cases, 'Heat and Hot Water' (60,985 rows on 2026-12-14) and 'Heat
+    Supplemental Cases' (348 rows), so a filter on one label leaves out the other. Name each label a
+    figure includes.  # checked 2026-12-14: grouped query on casetype
   - The dataset is updated monthly.  # official: portal metadata, Update Frequency
   - On 2026-11-20, caseopendate fell in 2004 on 995 rows and in 2005 on 8,103 rows. 9 rows had earlier
     dates, among them the years 204, 1914, and 1930; 2 rows were dated 2030; 298 rows had no date.  # checked 2026-11-20
@@ -178,10 +193,21 @@ datasets:
   default_time_field: fiscal_year  # official: fiscal year
   geography_fields:
     work_borough: work_location_borough  # official: primary work location
+  # checked 2026-12-14: in fiscal year 2025, 5,532 of 550,219 rows fell in 2,753 sets of rows that shared
+  # last name, first name, middle initial, agency and agency start date; 290 sets held more than one title.
   counting_guidance: Filter fiscal_year before totaling regular_gross_paid or total_ot_paid.
-    A count of payroll rows is a payroll record count.  # official: dataset and field descriptions
+    A count of payroll rows is a payroll record count, not a count of employees. No column identifies an
+    employee, and one name, agency and start date can appear on several rows in the same fiscal year,
+    sometimes with different titles.  # official: dataset and field descriptions; checked 2026-12-14
   caveats:
   - NYC redacts names for employees from some agencies.  # official: dataset description, Note 2
+  - The columns are fiscal year, payroll number, agency, last and first name, middle initial, agency start
+    date, work borough, title, leave status, base salary, pay basis, hours and pay. None is described as an
+    employee identifier.  # official: column descriptions, read 2026-12-14
+  - On 2026-12-14, 5,532 of the 550,219 rows for fiscal year 2025 fell in 2,753 sets of two to five rows
+    that shared last name, first name, middle initial, agency and agency start date. In 290 sets the rows
+    held different titles. Sum such rows before reporting pay per person, and say how people were
+    matched.  # checked 2026-12-14: grouped query on fiscal year 2025, named rows only
 - dataset_id: 2fir-qns4
   name: "Civilian Complaint Review Board: Police Officers"
   row_grain: One officer on the NYPD roster that NYPD supplies to CCRB.  # official: dataset description
@@ -238,22 +264,32 @@ datasets:
 - dataset_id: tesw-yqqr
   name: Multiple Dwelling Registrations
   row_grain: One HPD registration record for a residential building.  # official: dataset and registrationid descriptions
-  unique_key: registrationid  # official: unique registration identifier
+  # No unique_key: registrationid is described as the unique identifier of a registration, but one
+  # registration can cover several buildings (checked 2026-12-14; see caveats).
   count_distinct_field: buildingid  # official: identifier of the building that the registration covers
   count_distinct_unit: distinct buildings
-  counting_guidance: Count distinct buildingid for buildings. Join Registration Contacts on
-    registrationid when the question concerns listed contacts.  # official: field descriptions in both datasets
+  counting_guidance: Count distinct buildingid for buildings and distinct registrationid for
+    registrations; a row count is neither. Join Registration Contacts on registrationid when the question
+    concerns listed contacts.  # official: field descriptions in both datasets; checked 2026-12-14
   caveats:
   - Owners must register qualifying buildings on acquisition and each year thereafter.  # official: dataset description
+  - registrationid is not unique on rows. On 2026-12-14, 187,127 rows held 187,042 distinct registrationid
+    values and 187,122 distinct buildingid values. Registration 915411 was on 68 rows with 68 different
+    buildingid values, and registrationid 0 was on 2 rows.  # official: registrationid description; checked 2026-12-14
 - dataset_id: feu5-w2e2
   name: Registration Contacts
   row_grain: One contact entry on an HPD multiple dwelling registration.  # official: dataset description
-  unique_key: registrationcontactid  # official: unique contact record identifier
+  # No unique_key: registrationcontactid is described as a unique identifier, but it repeats on rows
+  # (checked 2026-12-14; see caveats).
   count_distinct_field: registrationid  # official: registration identifier
   count_distinct_unit: distinct registrations
-  counting_guidance: Count contact entries for contacts on forms. Count distinct registrationid for
-    registrations and join Multiple Dwelling Registrations to identify buildings.  # official: field descriptions
+  counting_guidance: Count distinct registrationcontactid for contact entries on forms; a row count
+    overstates them. Count distinct registrationid for registrations and join Multiple Dwelling
+    Registrations to identify buildings.  # official: field descriptions; checked 2026-12-14
   caveats:
+  - registrationcontactid is not unique on rows. On 2026-12-14, 744,753 rows held 743,302 distinct
+    registrationcontactid values. Contact IDs 91541103 to 91541106 were each on 68 rows; on the same day
+    registration 915411 was on 68 rows of Multiple Dwelling Registrations, one per building.  # official: registrationcontactid description; checked 2026-12-14
   - On 2026-12-06, type held Agent, CorporateOwner, HeadOfficer, IndividualOwner, JointOwner, Lessee,
     Officer, Shareholder, and SiteManager. Use these source values for filters.  # checked: grouped query on type
 - dataset_id: bnx9-e6tj
