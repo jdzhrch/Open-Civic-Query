@@ -616,6 +616,22 @@ def test_inflated_count_warning_covers_the_new_york_pack(local_bundle: Deploymen
     assert "count(distinct camis)" in warning
 
 
+def test_nyc_row_counts_preserve_record_units(local_bundle: DeploymentBundle) -> None:
+    registry = PackRegistry(local_bundle)
+    domain = "data.cityofnewyork.us"
+    evictions = registry.profile_for(domain, "6z8x-wfk4")
+    contacts = registry.profile_for(domain, "feu5-w2e2")
+    registrations = registry.profile_for(domain, "tesw-yqqr")
+    assert evictions and contacts and registrations
+    assert "marshal record" in evictions.row_grain.lower()
+    assert "legal possession" in evictions.row_grain.lower()
+    assert contacts.unique_key is None
+    assert registrations.unique_key is None
+    warning = inflated_count_warning("count(*)", contacts)
+    assert warning and "multiple rows" in warning
+    assert "distinct registrationcontactid" in contacts.counting_guidance
+
+
 def test_profiles_are_keyed_by_domain(local_bundle: DeploymentBundle) -> None:
     registry = PackRegistry(local_bundle)
 
