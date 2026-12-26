@@ -756,35 +756,83 @@ async def test_a_field_null_on_every_award_is_a_source_error(field: str) -> None
         ).run()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("breaks", [1, 2, 3])
-async def test_a_search_that_breaks_off_is_sent_again(breaks: int) -> None:
-    searches: list[bytes] = []
+def breaking_source(
+    total: int, breaks: Any
+) -> tuple[USAspending, list[tuple[int, int]], httpx.AsyncClient]:
+    """A source of numbered awards that breaks off when breaks(sent, limit) is true."""
+    asked: list[tuple[int, int]] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == LAST_UPDATED_PATH:
             return httpx.Response(200, json={"last_updated": "12/26/2026"})
-        searches.append(request.content)
-        if len(searches) <= breaks:
+        if request.url.path == COUNT_PATH:
+            return httpx.Response(200, json=count_of("contracts", total))
+        body = json.loads(request.content)
+        number, limit = body["page"], body["limit"]
+        asked.append((number, limit))
+        if breaks(len(asked), limit):
             raise httpx.RemoteProtocolError("peer closed connection", request=request)
-        return httpx.Response(200, json=page(CONTRACT))
+        awards = [
+            {**CONTRACT, "Award ID": str(place)}
+            for place in range((number - 1) * limit + 1, min(number * limit, total) + 1)
+        ]
+        more = number * limit < total
+        return httpx.Response(200, json=page(*awards, has_next=more, number=number))
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    search = USAspending(client=client).search_awards(**CONTRACT_SEARCH)
-    if breaks < usaspending.SEARCH_ATTEMPTS:
-        assert (await search.run()).result.returned_row_count == 1
-        assert len(searches) == breaks + 1
-    else:
-        with pytest.raises(SourceUnreachable):
-            await search.run()
-        assert len(searches) == usaspending.SEARCH_ATTEMPTS
-    assert len(set(searches)) == 1
+    return USAspending(client=client), asked, client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("limit", "number", "total", "again"),
+    [
+        (100, 1, 500, [(1, 25), (2, 25), (3, 25), (4, 25)]),
+        (100, 2, 500, [(5, 25), (6, 25), (7, 25), (8, 25)]),
+        # The last page ends inside the second part; the later parts are empty.
+        (100, 2, 130, [(5, 25), (6, 25), (7, 25), (8, 25)]),
+        (100, 2, 200, [(5, 25), (6, 25), (7, 25), (8, 25)]),
+        (30, 1, 500, [(1, 15), (2, 15)]),
+        (10, 3, 500, [(3, 10)]),
+        (97, 1, 500, [(1, 97)]),
+    ],
+)
+async def test_a_search_that_breaks_off_is_read_again_in_parts(
+    limit: int, number: int, total: int, again: list[tuple[int, int]]
+) -> None:
+    source, asked, client = breaking_source(total, lambda sent, _: sent == 1)
+
+    found = await source.search_awards(**(CONTRACT_SEARCH | {"limit": limit}), page=number).run()
+
+    assert asked[0] == (number, limit)
+    assert sorted(asked[1:]) == again
+    first, last = (number - 1) * limit + 1, min(number * limit, total)
+    assert [row["Award ID"] for row in found.result.rows] == [
+        str(place) for place in range(first, last + 1)
+    ]
+    more = number * limit < total
+    assert (found.result.completeness == Completeness.TRUNCATED) is more
+    assert (found.result.next_query_args is not None) is more
+    assert json.loads(found.result.query)["limit"] == limit
+    said = any("smaller requests" in warning for warning in found.warnings)
+    assert said is (len(again) > 1)
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_search_that_keeps_breaking_off_fails() -> None:
+    source, asked, client = breaking_source(500, lambda _sent, _limit: True)
+
+    with pytest.raises(SourceUnreachable):
+        await source.search_awards(**(CONTRACT_SEARCH | {"limit": 100})).run()
+
+    assert len(asked) <= 5
     await client.aclose()
 
 
 @pytest.mark.asyncio
 async def test_a_slow_broken_search_is_not_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(usaspending, "SEARCH_RETRY_WINDOW_SECONDS", -1.0)
+    monkeypatch.setattr(usaspending, "RESEND_WINDOW_SECONDS", -1.0)
     source, requests = source_answering(httpx.RemoteProtocolError("peer closed connection"))
 
     with pytest.raises(SourceUnreachable):

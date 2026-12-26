@@ -135,7 +135,8 @@ and gives `next_query_args` with the next `page` and the `limit` to repeat. That
 count comes before the recipient check, so it can include awards of other recipients. If
 the count is unavailable, the answer says so. Paging stops before the 10,000th award,
 because USAspending no longer reports correctly there whether more awards follow; narrow
-the filters to reach the rest.
+the filters to reach the rest. USAspending breaks off some long answers; the tool then
+reads the same awards in smaller requests and says so.
 
 ## New York City contracts
 

@@ -281,13 +281,15 @@ _COUNTY = re.compile(r"[0-9]{3}")
 _LAST_UPDATED = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})")
 LAST_UPDATED_TIMEOUT_SECONDS = 10.0
 COUNT_TIMEOUT_SECONDS = 10.0
-SEARCH_ATTEMPTS = 3
-SEARCH_RETRY_WINDOW_SECONDS = 15.0
+PART_LIMIT = 25
+MAX_PARTS = 10
+RESEND_WINDOW_SECONDS = 20.0
 # The search, the date, and the count share the service's 60-second deadline, so a stalled
 # date or count call must give up early instead of failing a search that already succeeded.
-# checked 2026-12-26: USAspending closed the connection partway through 3 of 16 answers of
-# 501,610 bytes (100 housing voucher awards) and none of 16 answers under 250,000 bytes. The
-# same request then worked, so a broken search is sent again while the deadline allows it.
+# checked 2026-12-26: USAspending closed the connection partway through 10 of 16 answers of
+# 673,597 bytes (100 housing voucher awards), always after at least 327,214 bytes, and none
+# of 24 answers under 350,000 bytes. Sending the same request again often broke the same way,
+# so a search that breaks off is read again in parts of at most PART_LIMIT awards.
 
 _KEYWORD_STRIPPED = frozenset('|{}()?\\"+[]<>')
 _QUERY_OPERATORS = frozenset({"AND", "OR", "NOT"})
@@ -368,14 +370,8 @@ def _award_page_url(generated_internal_id: Any) -> str | None:
     return AWARD_PAGE + quote(generated_internal_id, safe="")
 
 
-def _rows(
-    payload: Any, fields: Sequence[str], sort_field: str, page: int
-) -> tuple[list[dict[str, Any]], bool, list[str]]:
-    """The requested fields of each award in the source's names, plus its public page.
-
-    Also returns the requested fields that some award lacked. The source sends every
-    requested field, null when empty, so a missing one means its schema changed.
-    """
+def _awards(payload: Any, page: int) -> tuple[list[Any], bool]:
+    """The awards of one answer and whether more follow, once it confirms what it holds."""
     if not isinstance(payload, dict):
         raise SourceError("The USAspending API returned a body that is not an object")
     if payload.get("spending_level") != "awards":
@@ -389,6 +385,17 @@ def _rows(
         raise SourceError("The USAspending API returned no usable results and page_metadata")
     if type(metadata.get("page")) is not int or metadata["page"] != page:
         raise SourceError("The USAspending API did not confirm the requested page")
+    return results, has_next
+
+
+def _rows(
+    results: Sequence[Any], fields: Sequence[str], sort_field: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The requested fields of each award in the source's names, plus its public page.
+
+    Also returns the requested fields that some award lacked. The source sends every
+    requested field, null when empty, so a missing one means its schema changed.
+    """
     rows: list[dict[str, Any]] = []
     missing: set[str] = set()
     for result in results:
@@ -404,7 +411,7 @@ def _rows(
     for required in (AWARD_PAGE_FIELD, "Award ID", sort_field):
         if rows and all(row.get(required) is None for row in rows):
             raise SourceError(f"The USAspending API returned no {required} for any award")
-    return rows, has_next, sorted(missing)
+    return rows, sorted(missing)
 
 
 def _recipient_is(row: dict[str, Any], name: str) -> bool:
@@ -588,10 +595,8 @@ class USAspending:
         }
 
         async def run() -> Lookup:
-            payload = await self._search(body)
-            rows, has_next, missing_fields = _rows(
-                payload, fields, SORT_FIELD[kind], page
-            )
+            results, has_next, parts = await self._search(body)
+            rows, missing_fields = _rows(results, fields, SORT_FIELD[kind])
             before_filter = len(rows)
             if not rows and page > 1:
                 raise _invalid("page", f"These filters have no awards on page {page}.")
@@ -663,6 +668,11 @@ class USAspending:
                     f"Partial result: {counted}. This call read awards "
                     f"{(page - 1) * limit + 1:,} to {read_to:,}{checked}. {step}"
                 )
+            if parts > 1:
+                warnings.append(
+                    "USAspending broke off its answer to the request shown, so OpenCivicQuery "
+                    f"read the same awards in {parts} smaller requests."
+                )
             if page > 1:
                 warnings.append(
                     f"This page skips the first {(page - 1) * limit:,} awards, sorted by "
@@ -717,17 +727,34 @@ class USAspending:
 
         return PreparedLookup(host=USASPENDING_HOST, arguments=arguments, run=run)
 
-    async def _search(self, body: dict[str, Any]) -> Any:
-        """The answer to one search, sent again when the connection breaks off."""
+    async def _search(self, body: dict[str, Any]) -> tuple[list[Any], bool, int]:
+        """The awards of one search, whether more follow, and in how many parts it was read.
+
+        When the connection breaks off, the same awards are asked for once more in equal
+        parts: page 2 of 100 awards is pages 5 to 8 of 25. A limit without such a split is
+        asked for again whole.
+        """
+        page, limit = body["page"], body["limit"]
+
+        async def ask(page: int, limit: int) -> tuple[list[Any], bool]:
+            payload = await self._http.json(
+                "POST", _SEARCH_ENDPOINT, json_body={**body, "page": page, "limit": limit}
+            )
+            return _awards(payload, page)
+
         started = monotonic()
-        for attempt in range(1, SEARCH_ATTEMPTS + 1):
-            try:
-                return await self._http.json("POST", _SEARCH_ENDPOINT, json_body=body)
-            except SourceUnreachable:
-                late = monotonic() - started > SEARCH_RETRY_WINDOW_SECONDS
-                if attempt == SEARCH_ATTEMPTS or late:
-                    raise
-        raise AssertionError("unreachable")
+        try:
+            return *await ask(page, limit), 1
+        except SourceUnreachable:
+            if monotonic() - started > RESEND_WINDOW_SECONDS:
+                raise
+        sizes = range(1, MAX_PARTS + 1)
+        parts = next((n for n in sizes if limit % n == 0 and limit // n <= PART_LIMIT), 1)
+        first = (page - 1) * parts + 1
+        answers = await asyncio.gather(
+            *(ask(number, limit // parts) for number in range(first, first + parts))
+        )
+        return [award for awards, _ in answers for award in awards], answers[-1][1], parts
 
     async def _count(self, kind: str, filters: dict[str, Any], *, above: int) -> int | None:
         """How many awards USAspending matches to the filters, or None if unavailable.
