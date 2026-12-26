@@ -17,7 +17,7 @@ Every entry comes from the pages named in its Source lines, checked on the date 
 - **List every entry that fits the record type.** Within each kind, entry order is not a ranking, and a connector for an AI assistant is not a recommendation. Do not recommend one vendor over another.
 - **For a connector that runs on the reporter's own computer,** pass on what its entry says it needs, such as Node.js or the uv tool and a free key.
 - **Where an entry says a site allows search by hand,** say so together with that entry's access limits. Never suggest a way around a site's terms, a CAPTCHA, a login, or a block on programs.
-- **Three entries look up a named person:** the San Francisco Superior Court case lookup, the Sheriff's jail custody lookup, and the ICE Online Detainee Locator. Point to them only for a person the reporter already names in a public matter, never to find out about a private individual.
+- **Three entries look up a named person:** the San Francisco Superior Court case lookup, the Sheriff's jail custody lookup, and the ICE Online Detainee Locator.
 - **Where an entry suggests questions to ask,** pass them on with the agency's channel. For San Francisco agencies, the records-request and press channels are in [san-francisco-request-channels.md](san-francisco-request-channels.md). For federal, state, and other local agencies, the general routes are under "Government agencies" below.
 
 ## Federal court dockets and filings
@@ -266,7 +266,7 @@ NYSCEF's terms forbid automated access, and New York's eCourts sites block autom
 
 ### San Francisco Sheriff's jail custody lookup
 - **Holds:** a lookup of who is in San Francisco County Jail custody now. A match shows the booking date, booking number, SF number, total bond, next court date, and court department. A person no longer in custody does not appear.
-- **Access:** search by hand for a named person, by first and last name (at least two letters each) or by an exact SF number or booking number. It has no list or browse mode and no documented data feed. Use it only for a person the reporter already names in a public matter, such as someone named in a charging document or a public statement.
+- **Access:** search by hand for a named person, by first and last name (at least two letters each) or by an exact SF number or booking number. It has no list or browse mode and no documented data feed.
 - **Cost:** free, no account.
 - **Steps:** open https://sfsheriff.com/find-person-jail. Use this address without www: the www address redirects to the homepage.
 - **The tools reach:** the DataSF dataset "Sheriff Jail Bookings", which counts bookings by month and demographic group. It holds monthly bookings, not a jail population count, and no person-level fields. The daily jail population appears only as a figure on the Sheriff's Office homepage, and no archive of it as data was found.
@@ -487,7 +487,7 @@ When a record sits with an agency that no tool reads, send the reporter to the a
 
 ### ICE Online Detainee Locator
 - **Holds:** a lookup of people held in ICE detention.
-- **Access:** search by hand for a named person: by A-number and country of birth, or by first and last name and country of birth. The page needs a browser. Use it only for a person the reporter already names in a public matter.
+- **Access:** search by hand for a named person: by A-number and country of birth, or by first and last name and country of birth. The page needs a browser.
 - **Cost:** free.
 - **Steps:** open https://locator.ice.gov/odls/.
 - **The tools reach:** nothing. For immigration court and detention figures, see TRAC Immigration above.

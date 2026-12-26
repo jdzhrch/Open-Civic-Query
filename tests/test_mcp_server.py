@@ -136,7 +136,6 @@ def test_mcp_tools_expose_source_identity_and_safety_fields(
     assert address_schema["minLength"] == 1
     assert address_schema["maxLength"] == 200
     assert "presentation_rules" in tools["geocode_address"].description
-    assert "private person" in tools["geocode_address"].description
     assert "geocode_address" in server.instructions
     for name in ("list_source_packs", "pin_snapshot", "get_snapshot"):
         assert "reporter_question" not in tools[name].parameters["properties"], name

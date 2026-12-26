@@ -899,10 +899,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "block, congressional and state legislative districts. Use it to join an address in a "
             "records query to census geography. The response has the same shape as query_dataset, "
             "including warnings, presentation_rules, a public query_url, and an evidence snapshot; "
-            "obey every presentation rule. Use it only for places in public records or places the "
-            "user names. Never use it to find where a private person lives, or to turn an address "
-            "that a portal generalized on purpose, such as a block or an intersection, into a "
-            "point. Failures return isError=true with an error object."
+            "obey every presentation rule. Failures return isError=true with an error object."
         ),
     )
     async def geocode_address(
