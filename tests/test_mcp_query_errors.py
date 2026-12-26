@@ -773,6 +773,7 @@ async def test_a_hanging_source_returns_a_timeout_tool_error(
     monkeypatch.setattr(SocrataNetwork, "resolve_portal", hang)
     monkeypatch.setattr(SocrataNetwork, "search", hang)
     monkeypatch.setattr(service_module, "UPSTREAM_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(service_module, "QUERY_DEADLINE_SECONDS", 0.05)
     arguments: dict[str, Any] = {"reporter_question": "Timeout reproduction"}
     if tool == "search_datasets":
         arguments["search_term"] = "eviction"

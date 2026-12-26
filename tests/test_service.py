@@ -40,7 +40,11 @@ from opencivicquery.service import (
 from opencivicquery.snapshots import FileSnapshotStore
 from opencivicquery.sources import census_geocoder
 from opencivicquery.sources.base import SourceError, SourceQueryError
-from opencivicquery.sources.socrata import SocrataQueryError, build_soql
+from opencivicquery.sources.socrata import (
+    QUERY_TIMEOUT_SECONDS,
+    SocrataQueryError,
+    build_soql,
+)
 
 ALIASES = {"data.sfgov.org": "data.sf.gov"}
 
@@ -1401,6 +1405,7 @@ class HangingSource(FakeSource):
 @pytest.fixture
 def short_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service_module, "UPSTREAM_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(service_module, "QUERY_DEADLINE_SECONDS", 0.05)
 
 
 @pytest.mark.asyncio
@@ -1453,8 +1458,33 @@ async def test_a_hanging_search_or_describe_raises_a_timeout(
     assert event["error_type"] == "TimeoutError"
 
 
-def test_the_upstream_deadline_is_sixty_seconds() -> None:
+@pytest.mark.asyncio
+async def test_a_slow_query_may_outlast_the_lookup_deadline(
+    local_bundle: DeploymentBundle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "UPSTREAM_DEADLINE_SECONDS", 0.01)
+    service, source, _ = build_service(local_bundle, tmp_path)
+    answer = source.query
+
+    async def slow_query(request: QueryRequest) -> Any:
+        await asyncio.sleep(0.1)
+        return await answer(request)
+
+    monkeypatch.setattr(source, "query", slow_query)
+
+    response = await service.query_dataset(
+        actor_id=OPEN_ACTOR,
+        request=QueryRequest(domain="data.sf.gov", dataset_id="vw6y-z8j6", select="*"),
+    )
+
+    assert response.returned_row_count >= 0
+
+
+def test_the_deadlines_fit_inside_what_callers_wait_for() -> None:
     assert service_module.UPSTREAM_DEADLINE_SECONDS == 60
+    # The query itself must be able to use its whole limit before the deadline ends the call,
+    # and the answer must come before hosted Claude gives up at 240 seconds.
+    assert QUERY_TIMEOUT_SECONDS < service_module.QUERY_DEADLINE_SECONDS < 240
 
 
 # Audit bounds -------------------------------------------------------------------------------

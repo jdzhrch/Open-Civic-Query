@@ -465,7 +465,7 @@ Login is off by default. A newsroom that wants per-reporter attribution can turn
 
 The usage caps count per process and reset when that process restarts. Concurrent instances have separate counters, and repeated restarts can reset the allowance again within the same day. The platform’s instance ceiling limits concurrent capacity; it does not impose a hard daily usage or spending limit.
 
-The public settings allow 60 calls per portal per rolling minute per server process. All
+The public settings allow 300 calls per portal per rolling minute per server process. All
 callers on that process share the allowance. `PORTAL_RATE_LIMITED` includes
 `retry_after_seconds`, the earliest time to retry based on the current window. A 429
 from Socrata has a separate `SOURCE_RATE_LIMITED` code and includes the source’s wait

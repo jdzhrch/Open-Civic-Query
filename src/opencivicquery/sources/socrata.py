@@ -38,6 +38,21 @@ class SocrataQueryError(SourceQueryError, SocrataError):
     """An expected Socrata failure with a safe diagnostic for the MCP caller."""
 
 
+READ_TIMEOUT_SECONDS = 30.0
+"""For catalog and schema reads, which are small and are tried again."""
+
+QUERY_TIMEOUT_SECONDS = 150.0
+"""For data queries. checked 2026-12-26: 93 distinct queries had run past the earlier limit of
+30 seconds. Sent again with a longer limit, every one that got an answer had it within 57
+seconds, and one had none after 280. The portal can be slower at busy times, so the limit
+leaves room."""
+
+MAX_CONCURRENT_READS = 4
+MAX_CONCURRENT_QUERIES = 16
+"""Requests to Socrata at one time, per process. A slow query holds its place until it ends, so
+queries get more places than reads, and places of their own: slow queries then never hold up a
+search or a schema read."""
+
 _DATASET_ID = re.compile(r"^[a-z0-9]{4}-[a-z0-9]{4}$")
 # SoQL accepts both quote styles for string literals, so both must be stripped before
 # keyword checks, or a double-quoted string can hide a second, chained query.
@@ -223,7 +238,8 @@ class SocrataNetwork:
         portals: list[str] | None,
         client: httpx.AsyncClient | None = None,
         max_attempts: int = 4,
-        max_concurrency: int = 4,
+        max_concurrency: int = MAX_CONCURRENT_READS,
+        max_concurrent_queries: int = MAX_CONCURRENT_QUERIES,
         max_response_bytes: int = 4 * 1024 * 1024,
         clock: Any = time.monotonic,
     ) -> None:
@@ -236,12 +252,13 @@ class SocrataNetwork:
         if self._token:
             self._request_headers["X-App-Token"] = self._token
         self._client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(30.0),
+            timeout=httpx.Timeout(READ_TIMEOUT_SECONDS),
             follow_redirects=False,
         )
         self._owns_client = client is None
         self._max_attempts = max_attempts
         self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._query_semaphore = asyncio.Semaphore(max_concurrent_queries)
         self._max_response_bytes = max_response_bytes
         self._canonical: OrderedDict[str, str] = OrderedDict()
         self._unknown: OrderedDict[str, float] = OrderedDict()
@@ -275,13 +292,22 @@ class SocrataNetwork:
             202,
             503,
         }
+        timeout = httpx.Timeout(
+            READ_TIMEOUT_SECONDS if idempotent_retries else QUERY_TIMEOUT_SECONDS,
+            connect=READ_TIMEOUT_SECONDS,
+        )
+        slots = self._semaphore if idempotent_retries else self._query_semaphore
         last_response: httpx.Response | None = None
         for attempt in range(self._max_attempts):
             delay: float | None = None
-            async with self._semaphore:
+            async with slots:
                 try:
                     async with self._client.stream(
-                        "GET", url, params=params, headers=self._request_headers
+                        "GET",
+                        url,
+                        params=params,
+                        headers=self._request_headers,
+                        timeout=timeout,
                     ) as streamed_response:
                         retryable = streamed_response.status_code in retryable_statuses
                         if retryable and attempt + 1 < self._max_attempts:

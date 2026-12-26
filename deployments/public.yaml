@@ -7,7 +7,7 @@ socrata:
   app_token_env: OPENCIVICQUERY_SOCRATA_APP_TOKEN
 limits:
   daily_requests: 10000
-  per_portal_per_minute: 60
+  per_portal_per_minute: 300
   # One IPv4 address or IPv6 /64. Cloud Run appends the real client address as the last
   # X-Forwarded-For entry; every request reaches the container from an internal address.
   per_client_daily: 3000

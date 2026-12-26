@@ -48,6 +48,11 @@ UPSTREAM_DEADLINE_SECONDS = 60.0
 """Ceiling on all source work for one tool call, so slow upstreams cannot hold an
 instance indefinitely."""
 
+QUERY_DEADLINE_SECONDS = 170.0
+"""Ceiling for query_dataset. A grouped count over a large table can need a minute or more, so
+it gets longer than a lookup. It holds the portal check, the schema, the query, and the total,
+and stays under the 240 seconds that hosted Claude waits for one tool call."""
+
 TRUNCATION_COUNT_TIMEOUT_SECONDS = 3.0
 
 _MAX_AUDIT_STRING = 2000
@@ -559,7 +564,7 @@ class OpenCivicQueryService:
         )
         warnings: list[str] = []
         try:
-            async with asyncio.timeout(UPSTREAM_DEADLINE_SECONDS):
+            async with asyncio.timeout(QUERY_DEADLINE_SECONDS):
                 return await self._run_query(actor, ctx, request, warnings, start)
         except TimeoutError as exc:
             self._record(
@@ -636,7 +641,7 @@ class OpenCivicQueryService:
                 )
                 count_budget = min(
                     TRUNCATION_COUNT_TIMEOUT_SECONDS,
-                    UPSTREAM_DEADLINE_SECONDS - (perf_counter() - start) - 3.0,
+                    QUERY_DEADLINE_SECONDS - (perf_counter() - start) - 3.0,
                 )
                 if not request.offset and count_budget > 0:
                     try:

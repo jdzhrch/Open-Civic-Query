@@ -1190,6 +1190,31 @@ async def test_data_query_is_not_replayed_after_a_read_timeout(
 
 
 @pytest.mark.asyncio
+async def test_a_data_query_may_run_longer_than_a_schema_read(
+    respx_mock: respx.MockRouter,
+) -> None:
+    from opencivicquery.sources import socrata as socrata_module
+
+    data_query_routes(respx_mock)
+    resource = respx_mock.get("https://data.sf.gov/resource/abcd-1234.json").mock(
+        return_value=httpx.Response(200, json=[{"value": "1"}])
+    )
+    source = network()
+
+    await source.query(DATA_REQUEST)
+    await source.close()
+
+    query = resource.calls.last.request.extensions["timeout"]
+    assert query["read"] == socrata_module.QUERY_TIMEOUT_SECONDS
+    assert query["connect"] == socrata_module.READ_TIMEOUT_SECONDS
+    sent = [call.request for call in respx_mock.calls]
+    others = [request for request in sent if "/resource/" not in str(request.url)]
+    assert others
+    for request in others:
+        assert request.extensions["timeout"]["read"] == socrata_module.READ_TIMEOUT_SECONDS
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ConnectTimeout])
 async def test_data_query_retries_a_connection_that_never_opened(
     respx_mock: respx.MockRouter, sleeps: list[float], failure: type[Exception]
@@ -1285,6 +1310,31 @@ async def test_concurrency_slot_is_released_while_waiting_to_retry(
     await source.close()
 
     assert locked_during_sleep == [False]
+
+
+@pytest.mark.asyncio
+async def test_slow_queries_never_hold_up_a_search(respx_mock: respx.MockRouter) -> None:
+    import asyncio
+
+    data_query_routes(respx_mock)
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def hang(request: httpx.Request) -> httpx.Response:
+        started.set()
+        await release.wait()
+        return httpx.Response(200, json=[{"value": "1"}])
+
+    respx_mock.get("https://data.sf.gov/resource/abcd-1234.json").mock(side_effect=hang)
+    source = network(max_concurrency=1, max_concurrent_queries=1)
+
+    running = asyncio.create_task(source.query(DATA_REQUEST))
+    await started.wait()
+    assert source._query_semaphore.locked()
+    await asyncio.wait_for(source.describe("data.sf.gov", "abcd-1234"), timeout=2)
+    release.set()
+    await running
+    await source.close()
 
 
 # Malformed upstream responses -------------------------------------------------------------
