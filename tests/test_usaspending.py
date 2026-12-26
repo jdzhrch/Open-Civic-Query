@@ -10,7 +10,7 @@ import pytest
 
 from opencivicquery.models import Completeness
 from opencivicquery.sources import usaspending
-from opencivicquery.sources.base import SourceError, SourceQueryError
+from opencivicquery.sources.base import SourceError, SourceQueryError, SourceUnreachable
 from opencivicquery.sources.usaspending import (
     AGGREGATE_RECORDS_WARNING,
     AMOUNT_WARNING,
@@ -31,6 +31,7 @@ from opencivicquery.sources.usaspending import (
 )
 
 SEARCH_PATH = "/api/v2/search/spending_by_award/"
+COUNT_PATH = "/api/v2/search/spending_by_award_count/"
 LAST_UPDATED_PATH = "/api/v2/awards/last_updated/"
 
 # Trimmed from a live response on 2026-11-20.
@@ -85,19 +86,25 @@ CONTRACT_SEARCH = {
 }
 
 
-def page(*results: dict[str, Any], has_next: bool = False) -> dict[str, Any]:
+def page(*results: dict[str, Any], has_next: bool = False, number: int = 1) -> dict[str, Any]:
     return {
         "spending_level": "awards",
         "limit": 10,
         "results": list(results),
-        "page_metadata": {"page": 1, "hasNext": has_next},
+        "page_metadata": {"page": number, "hasNext": has_next},
         "messages": ["For searches, time period start and end dates are currently limited."],
     }
+
+
+def count_of(kind: str, total: Any) -> dict[str, Any]:
+    others = dict.fromkeys(("contracts", "direct_payments", "grants", "idvs", "loans", "other"), 0)
+    return {"results": others | {kind: total}, "spending_level": "awards", "messages": []}
 
 
 def source_answering(
     search: httpx.Response | Exception,
     last_updated: httpx.Response | None = None,
+    count: httpx.Response | Exception | None = None,
 ) -> tuple[USAspending, list[httpx.Request]]:
     requests: list[httpx.Request] = []
     updated = last_updated or httpx.Response(200, json={"last_updated": "11/20/2026"})
@@ -106,6 +113,10 @@ def source_answering(
         requests.append(request)
         if request.url.path == LAST_UPDATED_PATH:
             return updated
+        if request.url.path == COUNT_PATH:
+            if isinstance(count, Exception):
+                raise count
+            return count or httpx.Response(200, json=count_of("contracts", 575))
         if isinstance(search, Exception):
             raise search
         return search
@@ -234,6 +245,7 @@ async def test_arguments_are_normalized_without_audit_field_names() -> None:
         "start_date": "2024-10-01",
         "end_date": "2025-09-30",
         "limit": 25,
+        "page": 1,
     }
     reserved = {"domain", "query", "query_url", "status", "completeness", "portal"}
     assert reserved.isdisjoint(prepared.arguments)
@@ -247,6 +259,158 @@ async def test_a_next_page_marks_the_result_truncated_without_fetching_it() -> N
 
     assert found.result.completeness == Completeness.TRUNCATED
     assert [request.url.path for request in requests].count(SEARCH_PATH) == 1
+    # Without the limit, a caller that sends only the page would skip awards.
+    assert found.result.next_query_args == {"page": 2, "limit": 10}
+    counted = next(request for request in requests if request.url.path == COUNT_PATH)
+    searched = json.loads(requests[0].content)
+    assert json.loads(counted.content) == {
+        "filters": searched["filters"],
+        "spending_level": "awards",
+    }
+    assert (
+        "Partial result: USAspending counts 575 awards for these filters. This call read awards "
+        "1 to 1, and 1 of those passed the recipient check, which the USAspending count does not "
+        "apply. Call again with page 2 and the same filters and limit for the next awards."
+    ) in found.warnings
+
+
+@pytest.mark.asyncio
+async def test_a_later_page_is_requested_and_never_called_complete() -> None:
+    source, requests = source_answering(httpx.Response(200, json=page(CONTRACT, number=3)))
+
+    prepared = source.search_awards(**CONTRACT_SEARCH, page=3)
+    found = await prepared.run()
+
+    assert prepared.arguments["page"] == 3
+    assert json.loads(requests[0].content)["page"] == 3
+    assert found.result.completeness == Completeness.LIMITED
+    assert found.result.next_query_args is None
+    assert any(
+        "skips the first 20 awards, sorted by Award Amount" in warning
+        for warning in found.warnings
+    )
+    # Nothing is left to count once the source reports no further page.
+    assert COUNT_PATH not in [request.url.path for request in requests]
+
+
+@pytest.mark.asyncio
+async def test_a_search_without_a_recipient_does_not_mention_the_recipient_check() -> None:
+    source, _ = source_answering(httpx.Response(200, json=page(CONTRACT, has_next=True)))
+
+    found = await source.search_awards(**(CONTRACT_SEARCH | {"recipient": None})).run()
+
+    partial = next(warning for warning in found.warnings if warning.startswith("Partial result"))
+    assert "recipient check" not in partial
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "count",
+    [
+        httpx.ReadTimeout("stalled"),
+        httpx.Response(500),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, json={"results": {"contracts": 575}, "spending_level": "subawards"}),
+        httpx.Response(200, json=count_of("contracts", None)),
+        httpx.Response(200, json=count_of("contracts", True)),
+        # Fewer awards than the call has already seen, given that another page follows.
+        httpx.Response(200, json=count_of("contracts", 1)),
+        httpx.Response(200, json=count_of("grants", 575)),
+    ],
+)
+async def test_a_missing_or_impossible_count_does_not_sink_the_search(
+    count: httpx.Response | Exception,
+) -> None:
+    source, _ = source_answering(
+        httpx.Response(200, json=page(CONTRACT, has_next=True)), count=count
+    )
+
+    found = await source.search_awards(**CONTRACT_SEARCH).run()
+
+    assert found.result.returned_row_count == 1
+    assert found.result.next_query_args == {"page": 2, "limit": 10}
+    assert any("and gave no total" in warning for warning in found.warnings)
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_count_does_not_hold_up_the_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(usaspending, "COUNT_TIMEOUT_SECONDS", 0.01)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == COUNT_PATH:
+            await asyncio.sleep(5)
+        return httpx.Response(200, json=page(CONTRACT, has_next=True))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    found = await USAspending(client=client).search_awards(**CONTRACT_SEARCH).run()
+
+    assert any("and gave no total" in warning for warning in found.warnings)
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_paging_stops_where_the_source_misreports_the_next_page() -> None:
+    source, requests = source_answering(
+        httpx.Response(200, json=page(CONTRACT, has_next=True, number=99)),
+        count=httpx.Response(200, json=count_of("contracts", 279520)),
+    )
+    search = CONTRACT_SEARCH | {"limit": 100}
+
+    found = await source.search_awards(**search, page=99).run()
+
+    assert found.result.completeness == Completeness.TRUNCATED
+    assert found.result.next_query_args is None
+    assert any("The paging limit was reached" in warning for warning in found.warnings)
+    sent = len(requests)
+    for number in (0, -1, 100, True, 1.0, "2"):
+        with pytest.raises(SourceQueryError) as caught:
+            source.search_awards(**search, page=number)
+        assert caught.value.argument == "page"
+    assert len(requests) == sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("total", "told"), [(9990, False), (9991, True)])
+async def test_the_first_page_says_when_paging_cannot_reach_every_award(
+    total: int, told: bool
+) -> None:
+    source, _ = source_answering(
+        httpx.Response(200, json=page(CONTRACT, has_next=True)),
+        count=httpx.Response(200, json=count_of("contracts", total)),
+    )
+
+    found = await source.search_awards(**CONTRACT_SEARCH).run()
+
+    said = any("Paging reaches only the first 9,990 awards" in text for text in found.warnings)
+    assert said is told
+
+
+@pytest.mark.asyncio
+async def test_a_later_loan_page_names_the_subsidy_cost_order() -> None:
+    source, _ = source_answering(httpx.Response(200, json=page(LOAN, number=2)))
+    search = {**CONTRACT_SEARCH, "award_type": "loans", "recipient": None}
+
+    found = await source.search_awards(**search, page=2).run()
+
+    assert any("sorted by Subsidy Cost" in warning for warning in found.warnings)
+
+
+@pytest.mark.asyncio
+async def test_a_page_past_the_last_award_is_refused() -> None:
+    source, _ = source_answering(httpx.Response(200, json=page(number=7)))
+
+    with pytest.raises(SourceQueryError) as caught:
+        await source.search_awards(**CONTRACT_SEARCH, page=7).run()
+
+    assert caught.value.argument == "page"
+
+
+@pytest.mark.asyncio
+async def test_an_answer_for_another_page_is_a_source_error() -> None:
+    source, _ = source_answering(httpx.Response(200, json=page(CONTRACT, number=1)))
+
+    with pytest.raises(SourceError, match="requested page"):
+        await source.search_awards(**CONTRACT_SEARCH, page=2).run()
 
 
 @pytest.mark.asyncio
@@ -590,3 +754,40 @@ async def test_a_field_null_on_every_award_is_a_source_error(field: str) -> None
         await source.search_awards(
             award_type="contracts", state="CA", start_date="2024-10-01", end_date="2025-09-30"
         ).run()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("breaks", [1, 2, 3])
+async def test_a_search_that_breaks_off_is_sent_again(breaks: int) -> None:
+    searches: list[bytes] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == LAST_UPDATED_PATH:
+            return httpx.Response(200, json={"last_updated": "12/26/2026"})
+        searches.append(request.content)
+        if len(searches) <= breaks:
+            raise httpx.RemoteProtocolError("peer closed connection", request=request)
+        return httpx.Response(200, json=page(CONTRACT))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    search = USAspending(client=client).search_awards(**CONTRACT_SEARCH)
+    if breaks < usaspending.SEARCH_ATTEMPTS:
+        assert (await search.run()).result.returned_row_count == 1
+        assert len(searches) == breaks + 1
+    else:
+        with pytest.raises(SourceUnreachable):
+            await search.run()
+        assert len(searches) == usaspending.SEARCH_ATTEMPTS
+    assert len(set(searches)) == 1
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_slow_broken_search_is_not_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(usaspending, "SEARCH_RETRY_WINDOW_SECONDS", -1.0)
+    source, requests = source_answering(httpx.RemoteProtocolError("peer closed connection"))
+
+    with pytest.raises(SourceUnreachable):
+        await source.search_awards(**CONTRACT_SEARCH).run()
+
+    assert len(requests) == 1

@@ -15,17 +15,25 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from datetime import date
+from time import monotonic
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
 from opencivicquery.models import Completeness, SourceQueryResult
-from opencivicquery.sources.base import Lookup, PreparedLookup, SourceError, SourceQueryError
+from opencivicquery.sources.base import (
+    Lookup,
+    PreparedLookup,
+    SourceError,
+    SourceQueryError,
+    SourceUnreachable,
+)
 from opencivicquery.sources.http import FixedHostClient
 
 USASPENDING_HOST = "api.usaspending.gov"
 _SEARCH_ENDPOINT = f"https://{USASPENDING_HOST}/api/v2/search/spending_by_award/"
+_COUNT_ENDPOINT = f"https://{USASPENDING_HOST}/api/v2/search/spending_by_award_count/"
 _LAST_UPDATED_ENDPOINT = f"https://{USASPENDING_HOST}/api/v2/awards/last_updated/"
 ADVANCED_SEARCH_PAGE = "https://www.usaspending.gov/search"
 AWARD_PAGE = "https://www.usaspending.gov/award/"
@@ -40,6 +48,10 @@ EARLIEST_START_DATE = date(2007, 10, 1)
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
 # official: usaspending-api PAGINATION validator, limit max 100.
+PAGING_WINDOW = 10_000
+# checked 2026-12-26: a search matching 279,520 contracts reported hasNext true for limit 3,
+# page 3333, and false for limit 3, page 3334, and for limit 100, pages 100 and 500, which
+# all held rows. hasNext can be trusted only while page * limit stays below 10,000.
 MAX_KEYWORDS = 5
 MIN_KEYWORD_LENGTH = 3
 # official: usaspending-api award filter validator, keywords text_min 3. checked 2026-11-20:
@@ -268,8 +280,14 @@ _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _COUNTY = re.compile(r"[0-9]{3}")
 _LAST_UPDATED = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})")
 LAST_UPDATED_TIMEOUT_SECONDS = 10.0
-# The search and the date share the service's 60-second deadline, so a stalled date call
-# must give up early instead of failing a search that already succeeded.
+COUNT_TIMEOUT_SECONDS = 10.0
+SEARCH_ATTEMPTS = 3
+SEARCH_RETRY_WINDOW_SECONDS = 15.0
+# The search, the date, and the count share the service's 60-second deadline, so a stalled
+# date or count call must give up early instead of failing a search that already succeeded.
+# checked 2026-12-26: USAspending closed the connection partway through 3 of 16 answers of
+# 501,610 bytes (100 housing voucher awards) and none of 16 answers under 250,000 bytes. The
+# same request then worked, so a broken search is sent again while the deadline allows it.
 
 _KEYWORD_STRIPPED = frozenset('|{}()?\\"+[]<>')
 _QUERY_OPERATORS = frozenset({"AND", "OR", "NOT"})
@@ -351,7 +369,7 @@ def _award_page_url(generated_internal_id: Any) -> str | None:
 
 
 def _rows(
-    payload: Any, fields: Sequence[str], sort_field: str
+    payload: Any, fields: Sequence[str], sort_field: str, page: int
 ) -> tuple[list[dict[str, Any]], bool, list[str]]:
     """The requested fields of each award in the source's names, plus its public page.
 
@@ -369,6 +387,8 @@ def _rows(
     has_next = metadata.get("hasNext") if isinstance(metadata, dict) else None
     if not isinstance(results, list) or not isinstance(has_next, bool):
         raise SourceError("The USAspending API returned no usable results and page_metadata")
+    if type(metadata.get("page")) is not int or metadata["page"] != page:
+        raise SourceError("The USAspending API did not confirm the requested page")
     rows: list[dict[str, Any]] = []
     missing: set[str] = set()
     for result in results:
@@ -464,6 +484,7 @@ class USAspending:
         state: str | None = None,
         county: str | None = None,
         limit: int = DEFAULT_LIMIT,
+        page: int = 1,
     ) -> PreparedLookup:
         """Validate one search without touching the network and return it ready to run."""
         kind = award_type.strip().lower() if isinstance(award_type, str) else None
@@ -521,6 +542,13 @@ class USAspending:
                 raise _invalid("county", "A county needs its state as well, for example CA.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
             raise _invalid("limit", f"Give limit as a whole number from 1 to {MAX_LIMIT}.")
+        last_page = (PAGING_WINDOW - 1) // limit
+        if isinstance(page, bool) or not isinstance(page, int) or not 1 <= page <= last_page:
+            raise _invalid(
+                "page",
+                f"Give page as a whole number from 1 to {last_page} when limit is {limit}. To "
+                "reach later awards, narrow the filters.",
+            )
         if words is None and name is None and state_code is None:
             raise _invalid(None, "Give at least one of keywords, recipient, or state.")
 
@@ -543,7 +571,7 @@ class USAspending:
             "filters": filters,
             "limit": limit,
             "order": "desc",
-            "page": 1,
+            "page": page,
             "sort": SORT_FIELD[kind],
             "spending_level": "awards",
         }
@@ -556,19 +584,31 @@ class USAspending:
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
             "limit": limit,
+            "page": page,
         }
 
         async def run() -> Lookup:
-            payload = await self._http.json("POST", _SEARCH_ENDPOINT, json_body=body)
-            rows, has_next, missing_fields = _rows(payload, fields, SORT_FIELD[kind])
+            payload = await self._search(body)
+            rows, has_next, missing_fields = _rows(
+                payload, fields, SORT_FIELD[kind], page
+            )
             before_filter = len(rows)
+            if not rows and page > 1:
+                raise _invalid("page", f"These filters have no awards on page {page}.")
             identity_fields_missing = name is not None and bool(
                 {"Recipient Name", "Recipient UEI", "Recipient DUNS Number"}
                 .intersection(missing_fields)
             )
             if name is not None:
                 rows = _recipient_rows(rows, name)
-            updated = await self._last_updated()
+            read_to = (page - 1) * limit + before_filter
+            total: int | None = None
+            if has_next:
+                updated, total = await asyncio.gather(
+                    self._last_updated(), self._count(kind, filters, above=read_to)
+                )
+            else:
+                updated = await self._last_updated()
             warnings = warnings_for(
                 kind,
                 keywords=words is not None,
@@ -593,6 +633,43 @@ class USAspending:
                     "No verified recipient matches on the page returned by USAspending. "
                     "Other upstream pages may contain matches. Try a UEI or the legal name.",
                 )
+            next_page = page + 1 if has_next and page < last_page else None
+            if has_next:
+                counted = (
+                    f"USAspending counts {total:,} awards for these filters"
+                    if total is not None
+                    else "USAspending has more awards for these filters and gave no total"
+                )
+                checked = (
+                    f", and {len(rows):,} of those passed the recipient check, which the "
+                    "USAspending count does not apply"
+                    if name is not None
+                    else ""
+                )
+                reach = last_page * limit
+                if next_page is None:
+                    step = "The paging limit was reached. Narrow the filters."
+                else:
+                    step = (
+                        f"Call again with page {next_page} and the same filters and limit for "
+                        "the next awards."
+                    )
+                    if total is not None and total > reach:
+                        step += (
+                            f" Paging reaches only the first {reach:,} awards, so narrow the "
+                            "filters to read them all."
+                        )
+                warnings.append(
+                    f"Partial result: {counted}. This call read awards "
+                    f"{(page - 1) * limit + 1:,} to {read_to:,}{checked}. {step}"
+                )
+            if page > 1:
+                warnings.append(
+                    f"This page skips the first {(page - 1) * limit:,} awards, sorted by "
+                    f"{SORT_FIELD[kind]} from high to low. The data can change between calls, so "
+                    "pages can overlap or miss awards. Total only after you have read every "
+                    "page, and drop repeated awards first."
+                )
             if identity_fields_missing:
                 warnings.insert(
                     0,
@@ -602,7 +679,7 @@ class USAspending:
             completeness = Completeness.COMPLETE
             if has_next:
                 completeness = Completeness.TRUNCATED
-            elif identity_fields_missing:
+            elif identity_fields_missing or page > 1:
                 completeness = Completeness.LIMITED
             schema = {"fields": list(fields), "missing_fields": missing_fields}
             result = SourceQueryResult(
@@ -619,6 +696,9 @@ class USAspending:
                 returned_row_count=len(rows),
                 completeness=completeness,
                 source_updated_at=updated,
+                next_query_args=(
+                    {"page": next_page, "limit": limit} if next_page is not None else None
+                ),
                 schema_sha256=hashlib.sha256(
                     json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()
                 ).hexdigest(),
@@ -636,6 +716,36 @@ class USAspending:
             )
 
         return PreparedLookup(host=USASPENDING_HOST, arguments=arguments, run=run)
+
+    async def _search(self, body: dict[str, Any]) -> Any:
+        """The answer to one search, sent again when the connection breaks off."""
+        started = monotonic()
+        for attempt in range(1, SEARCH_ATTEMPTS + 1):
+            try:
+                return await self._http.json("POST", _SEARCH_ENDPOINT, json_body=body)
+            except SourceUnreachable:
+                late = monotonic() - started > SEARCH_RETRY_WINDOW_SECONDS
+                if attempt == SEARCH_ATTEMPTS or late:
+                    raise
+        raise AssertionError("unreachable")
+
+    async def _count(self, kind: str, filters: dict[str, Any], *, above: int) -> int | None:
+        """How many awards USAspending matches to the filters, or None if unavailable.
+
+        The count is context for a partial result, so its failure must not sink a search
+        that already succeeded. A count that the rows already read contradict is dropped.
+        """
+        body = {"filters": filters, "spending_level": "awards"}
+        try:
+            async with asyncio.timeout(COUNT_TIMEOUT_SECONDS):
+                payload = await self._http.json("POST", _COUNT_ENDPOINT, json_body=body)
+        except (SourceError, TimeoutError):
+            return None
+        if not isinstance(payload, dict) or payload.get("spending_level") != "awards":
+            return None
+        results = payload.get("results")
+        total = results.get(kind) if isinstance(results, dict) else None
+        return total if type(total) is int and total > above else None
 
     async def _last_updated(self) -> str | None:
         """The day any award record last changed, as YYYY-MM-DD, or None if unavailable.

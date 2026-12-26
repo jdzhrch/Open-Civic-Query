@@ -125,9 +125,17 @@ The warnings come from the SEC’s own pages or the source’s own responses: ED
 
 When you give a recipient, OpenCivicQuery keeps rows whose recipient name contains the
 whole search words or whose UEI or DUNS matches exactly. Confirm the legal entity and its
-identifier before you cite or total amounts. The tool checks the awards on the source’s
-first page. If USAspending reports more pages, the tool marks the result partial even if
+identifier before you cite or total amounts. The tool checks the awards on the page it
+reads. If USAspending reports more pages, the tool marks the result partial even if
 none of the awards on that page pass the check.
+
+A call returns at most 100 awards, sorted by award amount from high to low, or by subsidy
+cost for loans. A partial answer states how many awards USAspending counts for the filters
+and gives `next_query_args` with the next `page` and the `limit` to repeat. That
+count comes before the recipient check, so it can include awards of other recipients. If
+the count is unavailable, the answer says so. Paging stops before the 10,000th award,
+because USAspending no longer reports correctly there whether more awards follow; narrow
+the filters to reach the rest.
 
 ## New York City contracts
 
@@ -355,7 +363,7 @@ In Claude on the web or desktop, add the connector as in step 1 above: in the le
   The package in `dist/` holds the same skill as the Claude plugin. For a new version, rebuild and publish again; members do not reinstall.
 - **Individual accounts:** add the URL as a custom connector in developer mode. The skill is not included.
 
-The hosted instance caps each direct caller, such as Claude Code or a script, at 200 calls a day per IP address, on top of a server-wide daily cap. Claude and ChatGPT connectors reach the server from the vendors’ own addresses on behalf of many users, so their calls count only toward the server-wide cap. Audit logs record a salted hash of the caller’s IP address, never the IP address itself. They do record the street addresses sent to the geocoder, as they record every query. For heavy use, run your own copy.
+The hosted instance caps each direct caller, such as Claude Code or a script, at 3,000 calls a day per IP address, on top of a server-wide daily cap. Claude and ChatGPT connectors reach the server from the vendors’ own addresses on behalf of many users, so their calls count only toward the server-wide cap. Audit logs record a salted hash of the caller’s IP address, never the IP address itself. They do record the street addresses sent to the geocoder, as they record every query. For heavy use, run your own copy.
 
 ## Quickstart: run it on your computer
 

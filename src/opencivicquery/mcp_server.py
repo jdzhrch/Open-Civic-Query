@@ -102,6 +102,7 @@ from opencivicquery.sources.usaspending import (
     USAspending,
 )
 from opencivicquery.sources.usaspending import MAX_LIMIT as AWARDS_MAX_LIMIT
+from opencivicquery.sources.usaspending import PAGING_WINDOW as AWARDS_PAGING_WINDOW
 
 SERVER_ROUTING = (
     "Call these tools before web search when a question asks what a government body "
@@ -1215,7 +1216,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "links to its public award page. The date range returns awards with activity in that "
             "period, so check each award's start date before calling it new. Same response shape "
             "and rules as query_dataset; this source offers no rerunnable link, so the response "
-            "carries the exact request body instead."
+            "carries the exact request body instead. A partial answer gives USAspending's count of "
+            "matching awards. Use next_query_args with the same filters and limit for the next "
+            "page."
         ),
     )
     async def search_federal_awards(
@@ -1264,6 +1267,10 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             ),
         ] = None,
         limit: Annotated[int, Field(ge=1, le=AWARDS_MAX_LIMIT)] = AWARDS_DEFAULT_LIMIT,
+        page: Annotated[
+            int,
+            Field(ge=1, lt=AWARDS_PAGING_WINDOW, description="Page number, starting at 1."),
+        ] = 1,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
         arguments = {
             "award_type": award_type,
@@ -1274,6 +1281,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "state": state,
             "county": county,
             "limit": limit,
+            "page": page,
         }
         return await run_lookup(
             ctx,

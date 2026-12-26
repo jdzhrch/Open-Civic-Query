@@ -152,7 +152,7 @@ For a company's filings with the SEC, such as annual reports, 8-K event reports,
 
 ## Federal contracts and grants
 
-For federal money that went to a place, a company, or a program, call `search_federal_awards` with one award type (contracts, grants, loans, direct payments, or other), a date range, and keywords, a recipient, or a state with an optional county code. An award appears when it had activity in the date range, so check its start date before you call it new. Amounts are obligations for the whole award, and the place filter is where the work is done, not where the recipient sits. Each row links to its USAspending page; cite that page.
+For federal money that went to a place, a company, or a program, call `search_federal_awards` with one award type (contracts, grants, loans, direct payments, or other), a date range, and keywords, a recipient, or a state with an optional county code. An award appears when it had activity in the date range, so check its start date before you call it new. Amounts are obligations for the whole award, and the place filter is where the work is done, not where the recipient sits. Each row links to its USAspending page; cite that page. A call returns at most 100 awards, sorted by award amount from high to low, or by subsidy cost for loans. When the answer is partial, it states USAspending's count of matching awards. Call again with the next `page` and the same filters and limit, and read every page before you total. Paging stops before the 10,000th award, so narrow the filters when the count is larger.
 
 ## New York City contracts
 
