@@ -40,8 +40,10 @@ from opencivicquery.sources.checkbook_nyc import DEFAULT_LIMIT as CHECKBOOK_DEFA
 from opencivicquery.sources.checkbook_nyc import MAX_FISCAL_YEAR as CHECKBOOK_MAX_YEAR
 from opencivicquery.sources.checkbook_nyc import MAX_LIMIT as CHECKBOOK_MAX_LIMIT
 from opencivicquery.sources.checkbook_nyc import MAX_OFFSET as CHECKBOOK_MAX_OFFSET
+from opencivicquery.sources.checkbook_nyc import MAX_PAYEE_NAME_LENGTH as CHECKBOOK_MAX_PAYEE
 from opencivicquery.sources.checkbook_nyc import MAX_VENDOR_NAME_LENGTH as CHECKBOOK_MAX_NAME
 from opencivicquery.sources.checkbook_nyc import MIN_FISCAL_YEAR as CHECKBOOK_MIN_YEAR
+from opencivicquery.sources.checkbook_nyc import MIN_PAYEE_NAME_LENGTH as CHECKBOOK_MIN_PAYEE
 from opencivicquery.sources.checkbook_nyc import MIN_VENDOR_NAME_LENGTH as CHECKBOOK_MIN_NAME
 from opencivicquery.sources.govinfo import DEFAULT_LIMIT as OPINIONS_DEFAULT_LIMIT
 from opencivicquery.sources.govinfo import GOVINFO_HOST, GovInfo
@@ -130,7 +132,8 @@ SERVER_ROUTING = (
     "geocode_address.\n"
     "- Counts of city records, such as 311 calls, permits, evictions, police incidents, or "
     "campaign money: list_source_packs, search_datasets, describe_dataset, query_dataset.\n"
-    "- New York City contracts: search_nyc_contracts. Federal awards: "
+    "- New York City contracts: search_nyc_contracts; payments: search_nyc_spending. "
+    "Federal awards: "
     "search_federal_awards. Court opinions: search_court_opinions. SEC filings: "
     "find_sec_filings. Nonprofit tax filings: search_nonprofits. Records requests others "
     "filed: search_records_requests.\n\n"
@@ -164,9 +167,10 @@ SERVER_INTRODUCTION = (
     "Supervisors and city commissions on SFGovTV with their live captions, so what was said "
     "can be found by phrase; Budget and Legislative Analyst reports; election results with "
     "turnout and votes per contest; and SFUSD Board of Education meetings and agendas.\n"
-    "- New York City contracts: registered and pending contracts of city agencies on the "
-    "Comptroller's Checkbook NYC, with each contract's vendor, original and current amounts, "
-    "version, dates, and award method.\n"
+    "- New York City contracts and payments: registered and pending contracts of city "
+    "agencies on the Comptroller's Checkbook NYC, with each contract's vendor, original and "
+    "current amounts, version, dates, and award method, and the city's payments, with payee, "
+    "date, amount, contract, and capital project.\n"
     "- State bills in all 50 states, DC, and Puerto Rico: sponsors, actions, and how "
     "legislators voted. Not what a bill or a state code section says.\n"
     "- Where the LegiScan tools are offered: bills of Congress with sponsors, actions, and "
@@ -193,11 +197,12 @@ SERVER_GUIDE = (
     "dataset-wide quality, review, approval, certification, or publication label. "
     "Publication decisions belong to the newsroom's editorial process. Every successful "
     "query returns a citable snapshot. A company's SEC filings come from EDGAR, federal "
-    "awards from USAspending.gov, New York City contracts from the Comptroller's Checkbook "
-    "NYC, and court opinions from GovInfo. For a tax-exempt organization's IRS Form 990 "
-    "filings, call search_nonprofits and then get_nonprofit_filings. The SF.gov tools read "
-    "San Francisco's city website; get_sfgov_page returns the text of one news or meeting "
-    "page. search_budget_analyst_reports finds Budget and Legislative Analyst report links. "
+    "awards from USAspending.gov, New York City contracts and payments from the "
+    "Comptroller's Checkbook NYC, and court opinions from GovInfo. For a tax-exempt "
+    "organization's IRS Form 990 filings, call search_nonprofits and then "
+    "get_nonprofit_filings. The SF.gov tools read San Francisco's city website; "
+    "get_sfgov_page returns the text of one news or meeting page. "
+    "search_budget_analyst_reports finds Budget and Legislative Analyst report links. "
     "Before you tell a reporter to file a San Francisco public records request, call "
     "search_records_requests to see whether someone already asked for the record, and "
     "get_records_request for what was released. Where search_muckrock_requests and "
@@ -801,7 +806,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "Return a Socrata dataset's schema, source update time, and, when a source pack "
             "documents "
             "it, the row grain, counting guidance, and caveats. Call this before writing a "
-            "query."
+            "query. attachments lists the files the publisher attached, with a link to each. "
+            "When a column has no description and an attached data dictionary is an xlsx or "
+            "pdf file, data_dictionary gives the whole text of that file, up to 16,000 "
+            "characters. For a longer file, or one that could not be read, its note says so "
+            "and its link opens the file. That text comes from the publisher's file and stays "
+            "apart from the field descriptions."
         ),
     )
     async def describe_dataset(
@@ -822,6 +832,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             return _known_error(exc) or _internal_error()
         return _ok_result(description.model_dump(mode="json"))
 
+    # checked 2026-12-26: on New York City's 311 table (erm2-nwe9), counting the rows for the
+    # address 1515 GRAND CONCOURSE took 14.2 seconds with upper(incident_address) like
+    # '%...%', 2.2 seconds with an exact match (1,065 rows both), and 0.5 seconds with
+    # full_text (1,071 rows, since it looks in every field). The same words in reverse order,
+    # quoted or not, also gave 1,071, and one more word found nowhere gave 0.
     @tool(
         name="query_dataset",
         description=(
@@ -832,7 +847,10 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "dataset page, the exact query, a public live-result query_url when the source "
             "supports one, and the URI of an immutable evidence snapshot. If completeness is "
             "truncated, apply next_query_args with the original filters and stable order, "
-            "or report the limitation. full_text searches Socrata's index across fields. "
+            "or report the limitation. On a large table, find a name or an address with an "
+            "exact value in where, or with full_text: upper() and like '%...%' read every row "
+            "and can time out. full_text matches any field, so check which field matched "
+            "before counting. "
             "The response also carries "
             "presentation_rules, which govern how you must state its figures to the user; "
             "obey every rule listed there before you write your reply. Failures return "
@@ -863,7 +881,12 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             Field(
                 min_length=1,
                 max_length=MAX_FULL_TEXT_LENGTH,
-                description="Plain search terms for Socrata's full-text index across fields.",
+                description=(
+                    "Words for Socrata's full-text index, the fast way to find a name or an "
+                    "address on a large table. It matches rows that hold every word, in any "
+                    "order and in any field; quotes do not make a phrase. Check which field "
+                    "matched before counting."
+                ),
             ),
         ] = None,
     ) -> Annotated[CallToolResult, dict[str, Any]]:
@@ -1299,8 +1322,9 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         description=(
             "Which New York City agency contracts went to a vendor, and for how much? Find New "
             "York City agency contracts on Checkbook NYC, the City Comptroller's site: by contract "
-            "ID, agency code, vendor code, or city fiscal year of registration, optionally "
-            "narrowed by whole words in the vendor name. Rows give the vendor, agency, purpose, "
+            "ID, procurement ID (PIN), agency code, vendor code, or city fiscal year of "
+            "registration, optionally narrowed by whole words in the vendor name. Money paid "
+            "under a contract is in search_nyc_spending. Rows give the vendor, agency, purpose, "
             "original and current amounts, version, start, end, and registration dates, award "
             "method, and procurement ID (PIN). Registered expense contracts have one row per prime "
             "vendor and one per subcontractor, so count contracts by distinct ID. Without "
@@ -1332,6 +1356,18 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             Field(
                 description=(
                     "A full contract ID, such as CT185020221402086. Only exact matches are kept."
+                ),
+                min_length=3,
+                max_length=32,
+            ),
+        ] = None,
+        pin: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "A procurement ID (PIN), such as 85626W0045001, as a City Record notice or "
+                    "Checkbook gives it. Checkbook matches it exactly, and may hold a contract "
+                    "under the PIN with an amendment suffix such as A002."
                 ),
                 min_length=3,
                 max_length=32,
@@ -1396,6 +1432,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "status": status,
             "category": category,
             "contract_id": contract_id,
+            "pin": pin,
             "agency_code": agency_code,
             "vendor_code": vendor_code,
             "fiscal_year": fiscal_year,
@@ -1410,6 +1447,96 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             arguments=arguments,
             host=CHECKBOOK_HOST,
             prepare=lambda state_: checkbook(state_).search_contracts(**arguments),
+        )
+
+    @tool(
+        name="search_nyc_spending",
+        description=(
+            "Who did a New York City agency pay, when, how much, and under which contract or "
+            "capital project? Find payments (checks and electronic funds transfers) of New York "
+            "City agencies on Checkbook NYC, the City Comptroller's site: by contract ID, the "
+            "start of the payee's name, agency code, and city fiscal year of payment. Rows give "
+            "the issue date, amount, payee, contract ID, agency, department, budget code, "
+            "expense category, spending category, capital project, and document ID. One payment "
+            "can fill several rows, one per line, so count payments by distinct document_id. "
+            "Rows come largest amount first; payments to subcontractors are marked sub_vendor "
+            "Yes. Payments carry the contract ID, not the PIN: find the contract ID with "
+            "search_nyc_contracts first. Use next_query_args with the same filters for the next "
+            "page. Same response shape and rules as query_dataset; the response carries the "
+            "exact request body instead of a rerunnable link."
+        ),
+    )
+    async def search_nyc_spending(
+        reporter_question: Annotated[str, REPORTER_QUESTION_FIELD],
+        ctx: Context[AppState],
+        contract_id: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "A full contract ID, such as CT105720258804024. Only exact matches are kept."
+                ),
+                min_length=3,
+                max_length=32,
+            ),
+        ] = None,
+        payee_name: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "The start of the payee's name or of a word in it, such as WINGGLEE; "
+                    "capitals do not matter. Needs fiscal_year."
+                ),
+                min_length=CHECKBOOK_MIN_PAYEE,
+                max_length=CHECKBOOK_MAX_PAYEE,
+            ),
+        ] = None,
+        agency_code: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "The paying agency's three-digit Checkbook code, such as 850 for the "
+                    "Department of Design and Construction. Needs fiscal_year."
+                ),
+                min_length=3,
+                max_length=3,
+            ),
+        ] = None,
+        fiscal_year: Annotated[
+            int | None,
+            Field(
+                description=(
+                    "City fiscal year (July 1 to June 30) in which the payments were issued, "
+                    "not the year a contract was registered. Required unless contract_id is "
+                    "given."
+                ),
+                ge=CHECKBOOK_MIN_YEAR,
+                le=CHECKBOOK_MAX_YEAR,
+            ),
+        ] = None,
+        limit: Annotated[
+            int,
+            Field(ge=1, le=CHECKBOOK_MAX_LIMIT, description="Most rows to return."),
+        ] = CHECKBOOK_DEFAULT_LIMIT,
+        offset: Annotated[
+            int,
+            Field(ge=0, le=CHECKBOOK_MAX_OFFSET, description="Rows to skip, for the next page."),
+        ] = 0,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {
+            "contract_id": contract_id,
+            "payee_name": payee_name,
+            "agency_code": agency_code,
+            "fiscal_year": fiscal_year,
+            "limit": limit,
+            "offset": offset,
+        }
+        return await run_lookup(
+            ctx,
+            action="search_nyc_spending",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host=CHECKBOOK_HOST,
+            prepare=lambda state_: checkbook(state_).search_spending(**arguments),
         )
 
     def govinfo(state: AppState) -> GovInfo:

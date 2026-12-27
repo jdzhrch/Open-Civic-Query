@@ -100,7 +100,22 @@ NYSCEF's terms forbid automated access, and New York's eCourts sites block autom
 - **Holds:** NYSCEF holds documents e-filed in courts that take part in NYSCEF; WebCivil and the other eCourts services look up cases.
 - **Access:** search by hand on NYSCEF and eCourts, both reached from nycourts.gov. NYSCEF's terms forbid bots and data mining, and both block automated clients.
 - **Cost:** not stated.
+- **The tools reach:** no case records. For housing cases in New York City, two city datasets hold related records, through `query_dataset`: "Evictions" (6z8x-wfk4), executed evictions since 2017 with the court index number, and "Housing Litigations" (59kj-x8nc), cases that involve HPD.
+- **Other tools:** the New York housing court extract below, a free de-identified copy of landlord and tenant cases.
 - **Source:** https://iappscontent.courts.state.ny.us/NYSCEF/live/termsOfUse.htm (checked 2026-11-20, live)
+
+### New York housing court extract (OCA Data Collective)
+- **Holds:** landlord and tenant cases of New York State's local civil courts, New York City's included, filed from 2016 on: causes of action, events, motions, decisions, judgments, and warrants with the dates they were issued and executed. It comes from the Office of Court Administration without names. Town and village courts are not in it.
+- **Access:** CSV files on public links, with no sign-in, updated weekly. A case's court index number is replaced by a random number, so it cannot be looked up in eCourts, and a property is located only by city and ZIP code. The files are under a Creative Commons license for noncommercial use (CC BY-NC-SA 4.0) and ask for a credit line, which the README gives; a newsroom should decide whether that covers its use. Sealed cases drop out of later copies.
+- **Cost:** free.
+- **Steps:** open https://github.com/housing-data-coalition/oca and, under CSV Files, download oca_warrants (about 280 MB) and oca_index (about 530 MB) for each case's court, filing date, type, and status. The tables share indexnumberid. The data dictionary is in docs/csv-data-dictionary. Download a fresh copy before publishing.
+- **The tools reach:** the city's executed evictions, "Evictions" (6z8x-wfk4), through `query_dataset`, with the court's real index number. The two share a field: the city's docket_number and the extract's enforcementofficerdocketnumber. No page checked says they are the same number, but on 2026-12-26 104,289 of 127,047 residential rows in the city's data (82%) had a warrant in the extract with the same docket number, leading zeros aside, and the same execution date, almost always exactly one. The share runs from 64% to 94% by year, so a row without a match does not show that no case exists.
+- **Source:** https://raw.githubusercontent.com/housing-data-coalition/oca/master/README.md (checked 2026-12-26, page)
+- **Source:** https://raw.githubusercontent.com/housing-data-coalition/oca/master/docs/csv-data-dictionary/oca_warrants.csv (checked 2026-12-26, page)
+- **Source:** https://raw.githubusercontent.com/housing-data-coalition/oca/master/docs/oca-extract-info.pdf (checked 2026-12-26, page)
+- **Source:** https://raw.githubusercontent.com/wiki/nycdb/nycdb/Dataset:-OCA-Housing-Court-Records.md (checked 2026-12-26, page)
+- **Source:** https://oca-2-dev.s3.amazonaws.com/public/oca_warrants.csv (checked 2026-12-26, live)
+- **Source:** https://data.cityofnewyork.us/api/views/6z8x-wfk4.json (checked 2026-12-26, live)
 
 ### Texas: re:SearchTX
 - **Holds:** public state court cases statewide.

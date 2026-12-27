@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from math import ceil
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -21,6 +22,8 @@ from opencivicquery.models import (
     MAX_QUERY_OFFSET,
     CatalogEntry,
     Completeness,
+    DataDictionaryText,
+    DatasetAttachment,
     DatasetDescription,
     DatasetField,
     QueryRequest,
@@ -28,6 +31,14 @@ from opencivicquery.models import (
     normalize_domain,
 )
 from opencivicquery.sources.base import SourceError, SourceQueryError
+from opencivicquery.sources.data_dictionary import (
+    MAX_FILE_BYTES,
+    Unreadable,
+    looks_like_dictionary,
+    read_dictionary,
+    readable_kind,
+)
+from opencivicquery.sources.sfgov import clean_text
 
 
 class SocrataError(SourceError):
@@ -52,6 +63,23 @@ MAX_CONCURRENT_QUERIES = 16
 """Requests to Socrata at one time, per process. A slow query holds its place until it ends, so
 queries get more places than reads, and places of their own: slow queries then never hold up a
 search or a schema read."""
+
+ATTACHMENT_STORAGE_HOST = (
+    "sa-core-blob-storage-us-east-1-fedramp-prod.s3-fips.us-east-1.amazonaws.com"
+)
+# checked 2026-12-26: on ten portals, among them New York City, San Francisco, Chicago, Los
+# Angeles, New York State, Texas, Washington, Cambridge, and CDC, an attachment link
+# /api/views/<id>/files/<asset id>?filename=<name> answered 303 to this one host, with a
+# signed address that expires. Some old attachments answer 404.
+DICTIONARY_DEADLINE_SECONDS = 5.0
+"""For finding, fetching, and reading one data dictionary. checked 2026-12-26: PLUTO's, the
+largest seen at 0.7 MB and 55 pages, took about 2 seconds in all."""
+MAX_ATTACHMENTS_LISTED = 25
+_ASSET_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_ATTACHMENT_HEADERS = {"User-Agent": DEFAULT_USER_AGENT}
+"""No app token: the portal does not need one for a file, and the file store must never
+receive it."""
 
 _DATASET_ID = re.compile(r"^[a-z0-9]{4}-[a-z0-9]{4}$")
 # SoQL accepts both quote styles for string literals, so both must be stripped before
@@ -188,6 +216,69 @@ def _schema_hash(metadata: dict[str, Any]) -> str:
     }
     encoded = json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _attachments(domain: str, dataset_id: str, metadata: dict[str, Any]) -> list[DatasetAttachment]:
+    """Files listed under metadata.attachments, each with a link on the portal. Older
+    entries may carry a blobId in place of an assetId."""
+    inner = metadata.get("metadata")
+    items = inner.get("attachments") if isinstance(inner, dict) else None
+    found: list[DatasetAttachment] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        asset = item.get("assetId") or item.get("blobId")
+        raw_name = item.get("filename") or item.get("name")
+        name = clean_text(raw_name) if isinstance(raw_name, str) else None
+        if not isinstance(asset, str) or not _ASSET_ID.fullmatch(asset) or not name:
+            continue
+        # A lone surrogate from the metadata cannot be put in a link or in JSON.
+        name = " ".join(name.split())[:200].encode("utf-8", "replace").decode("utf-8")
+        found.append(
+            DatasetAttachment(
+                name=name,
+                url=(
+                    f"https://{domain}/api/views/{dataset_id}/files/{asset}"
+                    f"?filename={quote(name, safe='')}"
+                ),
+            )
+        )
+        if len(found) == MAX_ATTACHMENTS_LISTED:
+            break
+    return found
+
+
+def _storage_url(location: str | None) -> httpx.URL:
+    """The file store address a portal redirected to, accepted only over HTTPS on the one
+    storage host."""
+    try:
+        url = httpx.URL(location or "")
+    except httpx.InvalidURL:
+        url = None
+    if (
+        url is None
+        or url.scheme != "https"
+        or url.host != ATTACHMENT_STORAGE_HOST
+        or url.port not in {None, 443}
+        or url.userinfo
+    ):
+        raise Unreadable("the portal sent it from an address this server does not read")
+    return url
+
+
+async def _capped_body(response: httpx.Response) -> bytes:
+    too_large = Unreadable(
+        f"it is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB, more than this server reads"
+    )
+    declared = response.headers.get("Content-Length", "")
+    if declared.isdigit() and int(declared) > MAX_FILE_BYTES:
+        raise too_large
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > MAX_FILE_BYTES:
+            raise too_large
+    return bytes(body)
 
 
 def _epoch_to_iso(value: Any) -> str | None:
@@ -565,6 +656,64 @@ class SocrataNetwork:
             raise SocrataError("Socrata metadata resolved to a different portal")
         return metadata
 
+    async def _download_attachment(self, url: str) -> bytes:
+        """An attached file. The portal answers with a redirect to the file store, which is
+        followed by hand, once, and only to that store's one host."""
+        timeout = httpx.Timeout(DICTIONARY_DEADLINE_SECONDS)
+        async with (
+            self._semaphore,
+            self._client.stream(
+                "GET", url, headers=_ATTACHMENT_HEADERS, timeout=timeout, follow_redirects=False
+            ) as response,
+        ):
+            if response.status_code == 200:
+                return await _capped_body(response)
+            status = response.status_code
+            location = response.headers.get("Location")
+        if status not in _REDIRECT_STATUSES:
+            raise Unreadable(f"the portal answered HTTP {status}")
+        async with self._client.stream(
+            "GET",
+            _storage_url(location),
+            headers=_ATTACHMENT_HEADERS,
+            timeout=timeout,
+            follow_redirects=False,
+        ) as response:
+            if response.status_code != 200:
+                raise Unreadable(f"the file store answered HTTP {response.status_code}")
+            return await _capped_body(response)
+
+    async def _data_dictionary(self, attachment: DatasetAttachment) -> DataDictionaryText:
+        """Read one data dictionary within its own deadline. Any failure becomes a note, so
+        describe never fails or waits long because of an attachment."""
+        kind = readable_kind(attachment.name) or ""
+        deadline = time.monotonic() + DICTIONARY_DEADLINE_SECONDS
+        try:
+            async with asyncio.timeout(DICTIONARY_DEADLINE_SECONDS):
+                data = await self._download_attachment(attachment.url)
+                # Parsing can be slow, so it runs off the event loop, and it stops at the same
+                # deadline, so an abandoned thread soon ends.
+                reading = await asyncio.to_thread(read_dictionary, data, kind, deadline)
+        except (TimeoutError, httpx.TimeoutException):
+            reason = f"it took longer than {DICTIONARY_DEADLINE_SECONDS:g} seconds"
+        except Unreadable as exc:
+            reason = str(exc)
+        except Exception:
+            # A failed connection, or anything unexpected in a file from a public portal.
+            reason = "it could not be fetched or read"
+        else:
+            return DataDictionaryText(
+                file_name=attachment.name,
+                url=attachment.url,
+                text=reading.text,
+                note=reading.note,
+            )
+        return DataDictionaryText(
+            file_name=attachment.name,
+            url=attachment.url,
+            note=f"The data dictionary was not read: {reason}. Open the link to read it.",
+        )
+
     async def describe(self, domain: str, dataset_id: str) -> DatasetDescription:
         domain = await self.resolve_portal(domain)
         metadata = await self._metadata(domain, dataset_id)
@@ -578,6 +727,23 @@ class SocrataNetwork:
             for column in _columns(metadata)
             if column.get("fieldName")
         ]
+        attachments = _attachments(domain, dataset_id, metadata)
+        # Socrata adds the columns whose field name starts with a colon, such as
+        # :@computed_region_..., itself, so no publisher's dictionary describes them.
+        undescribed = any(
+            field.description is None and not field.field_name.startswith(":")
+            for field in fields
+        )
+        # A name that says dictionary wins over DD_, MD_, metadata, or data description.
+        dictionary = min(
+            (
+                attachment
+                for attachment in attachments
+                if looks_like_dictionary(attachment.name) and readable_kind(attachment.name)
+            ),
+            key=lambda attachment: "dictionary" not in attachment.name.lower(),
+            default=None,
+        )
         return DatasetDescription(
             dataset_id=dataset_id,
             name=str(metadata.get("name") or dataset_id),
@@ -587,6 +753,12 @@ class SocrataNetwork:
             fields=fields,
             source_updated_at=_epoch_to_iso(metadata.get("rowsUpdatedAt")),
             schema_sha256=_schema_hash(metadata),
+            attachments=attachments,
+            data_dictionary=(
+                await self._data_dictionary(dictionary)
+                if undescribed and dictionary is not None
+                else None
+            ),
         )
 
     async def query(self, request: QueryRequest) -> SourceQueryResult:

@@ -253,6 +253,29 @@ class DatasetField(BaseModel):
     description: str | None = None
 
 
+class DatasetAttachment(BaseModel):
+    """A file the publisher attached to a dataset, such as a data dictionary."""
+
+    name: str
+    url: str
+    """A link on the portal that opens the file."""
+
+
+class DataDictionaryText(BaseModel):
+    """What a data dictionary attached to the dataset says, in the publisher's own words.
+
+    It is read only when a column has no description and an attached file looks like a data
+    dictionary. Its text is kept apart from the fields' descriptions, which come from the
+    portal's metadata."""
+
+    file_name: str
+    url: str
+    text: str | None = None
+    """The whole text of the file, or None when it is too long to return or was not read."""
+    note: str
+    """That the text is whole, or why there is none."""
+
+
 class DatasetDescription(BaseModel):
     dataset_id: str
     name: str
@@ -268,6 +291,8 @@ class DatasetDescription(BaseModel):
     fields: list[DatasetField]
     source_updated_at: str | None = None
     schema_sha256: str
+    attachments: list[DatasetAttachment] = Field(default_factory=list)
+    data_dictionary: DataDictionaryText | None = None
 
 
 class QueryRequest(BaseModel):

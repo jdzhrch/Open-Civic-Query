@@ -1,4 +1,4 @@
-"""Checkbook NYC: New York City contracts from the City Comptroller's data interface.
+"""Checkbook NYC: New York City contracts and payments from the Comptroller's data interface.
 
 The interface takes one XML request body by POST at https://www.checkbooknyc.com/api and
 answers in XML. It needs no key. The host and path are fixed, so no caller can steer a
@@ -9,6 +9,7 @@ Interface reference, in the Comptroller's open-source repository:
 https://github.com/NYCComptroller/Checkbook/blob/master/source/web/modules/custom/checkbook_api/src/HTMLDocumenation/contracts.html
 and the request configuration it reads:
 https://github.com/NYCComptroller/Checkbook/blob/master/source/web/modules/custom/checkbook_api/src/config/contracts.json
+For payments, the same folders hold spending.html and spending.json.
 """
 
 from __future__ import annotations
@@ -44,6 +45,12 @@ DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 VENDOR_NAME_SCAN_ROWS = 2_000
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+TIMEOUT_SECONDS = 35.0
+# A lookup gets UPSTREAM_DEADLINE_SECONDS (60, service.py) in all, and it can first wait up
+# to LookupPacing.QUEUE_WAIT_SECONDS (20) in this host's queue. A request that starts after
+# the longest wait and runs to 35 seconds still leaves 5 seconds to save the snapshot. The
+# shared 30 seconds is too short: payment requests took up to 31 seconds on 2026-12-14.
+# checked 2026-12-26: payment requests took 1.7 to 10.6 seconds, contract requests 0.4 to 2.8.
 # checked 2026-12-11: 2,000 rows of the Department of Design and Construction (850) with
 # every requested field came to 3,598,223 bytes in 3.1 seconds. A vendor name search reads
 # that many rows a call because the interface cannot filter by name; the 4 MB shared cap
@@ -59,6 +66,10 @@ MAX_FISCAL_YEAR = 2100
 MIN_VENDOR_NAME_LENGTH = 3
 MAX_VENDOR_NAME_LENGTH = 100
 MAX_NAMES_LISTED = 20
+MIN_PAYEE_NAME_LENGTH = 3
+MAX_PAYEE_NAME_LENGTH = 100
+# official: spending.json, payee_name maxLength 100; spending.html: "The search will return
+# all results that match the first three letters of the vendor name."
 
 STATUSES = ("registered", "pending")
 CATEGORIES = ("expense", "revenue", "all")
@@ -77,6 +88,16 @@ _CONTRACT_ID = re.compile(r"[A-Z0-9]{3,32}")
 # wildcard on the right), and % and _ inside a value are wildcards too, so only letters and
 # digits pass. checked 2026-12-11: CTA18502014720273, one character short, returned
 # CTA185020147202731.
+_PIN = re.compile(r"[A-Z0-9]{3,32}")
+# official: contracts.json maps pin to prime_pin (registered) or tracking_number (pending)
+# with no column type, so DataSetHandler.php compares it whole: an exact match. Checkbook's
+# PINs are in capitals, so a PIN is sent in capitals. checked 2026-12-26: 85626W0045001
+# returned CT185620268807164 at version 5, with that PIN; status pending accepted the
+# criterion and returned no rows for it.
+_PAYEE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 &.,'/-]*")
+# Letters, digits, and the punctuation of company names only. official: spending.json,
+# payee_name maps to vendor_name with column type "contains", which DataSetHandler.php turns
+# into a regular expression that matches the value at the start of the name or after a space.
 
 _PRIME_FIELDS = (
     "prime_contract_id",
@@ -259,6 +280,98 @@ NO_MATCH_WARNING = (
     "vendor code or spelling, and the fiscal year, and try the other status."
 )
 
+PIN_NO_MATCH_WARNING = (
+    "Checkbook matches a PIN exactly, and it may hold a contract's current version under the "
+    "PIN with an amendment suffix such as A002, so a PIN that finds nothing does not show that "
+    "no contract exists. To look without the PIN, search by agency_code with vendor_code or "
+    "vendor_name."
+)
+# checked 2026-12-26: PIN 00226W0002001 returned no rows, and 00226W0002001A002 returned
+# CT100220268801960 at version 12.
+
+SPENDING_FIELDS = (
+    "issue_date",
+    "check_amount",
+    "payee_name",
+    "contract_id",
+    "agency",
+    "department",
+    "budget_code",
+    "expense_category",
+    "expense_category_code",
+    "spending_category",
+    "capital_project",
+    "document_id",
+    "fiscal_year",
+    "contract_purpose",
+    "sub_vendor",
+    "associated_prime_vendor",
+    "sub_contract_reference_id",
+)
+# official: spending.json displayConfiguration.xml.elementsColumn and rowElements.
+# checked 2026-12-26: CT105720258804024 returned all seventeen, sub_contract_reference_id
+# empty.
+
+SPENDING_ROW_GRAIN = (
+    "One row is one line of a payment. A check or electronic funds transfer the city issued "
+    "(sub_vendor No) can fill several rows, one per line, with the same document_id; its "
+    "lines can name different contracts or budget codes, and two lines can look identical. A "
+    "row with sub_vendor Yes is a payment to a subcontractor under the prime contractor in "
+    "associated_prime_vendor."
+)
+# official: spending.json reads checkbook:spending_transactions_all and sorts by check_amount
+# and then disbursement_line_item_id; SpendingUtil.php sets sub_vendor Yes where
+# is_prime_or_sub is S, and No where it is P. checked 2026-12-26: payment
+# 20260202426-1-DSB-EFT filled two rows of CT105720258804024 (43,275.00 and 37.50);
+# 20250430987-1-DSB-EFT filled rows of two contracts; 20250532490-1-DSB-EFT filled two rows
+# of 4,989.00 that matched in every field returned.
+
+SPENDING_SUB_VENDOR_WARNING = (
+    "Rows with sub_vendor Yes are payments to a subcontractor under the prime contractor in "
+    "associated_prime_vendor; their capital_project, department, document_id, and "
+    "expense_category read N/A. Total them apart from the city's own payments (sub_vendor "
+    "No), and say which a figure covers."
+)
+# official: SpendingUtil.php, checkbook_api_adjustSpendingDataSetResults and
+# checkbook_api_adjustSpendingSql, set those four fields to N/A on a sub vendor row.
+
+SPENDING_ORDER_WARNING = (
+    "Checkbook lists payments by amount, largest first, not by date. Sort by issue_date "
+    "before you describe a sequence of payments."
+)
+# official: spending.json sortColumn -check_amount, -disbursement_line_item_id. checked
+# 2026-12-26: agency 850 for fiscal 2025 returned 2,168,885.96, then 1,977,406.02 and
+# 1,496,835.67; the second and third were subcontractor payments, whose capital_project,
+# department, document_id, and expense_category read N/A.
+
+PAYEE_NAME_WARNING = (
+    "Checkbook matched payee_name without regard to capitals at the start of the payee's "
+    "name or of a later word in it; letters inside a word find nothing. The payee name is the "
+    "name on the payment, which can differ from the vendor name on the contract, so one "
+    "company can appear under several names, and a different company can share a word. "
+    "Confirm which payee the reporter means before you total amounts."
+)
+# official: DataSetHandler.php, column type "contains" (see _PAYEE_NAME). checked 2026-12-26,
+# agency 057 and fiscal 2025: wingglee returned 28 rows of WINGGLEE LLC, and GLEE none.
+# Agency 002 and fiscal 2025: PERFORMANCES returned 20 rows, under GREAT PERFORMANCES/
+# ARTISTS AS WAITRESSES INC. and GREAT PERFORMANCES ARTISTS AS WAITRESSES INC; the contract
+# under PIN 00226W0002001A002 names the vendor GREAT PERFORMANCES ARTISTS AS WAITRESSES INC.
+
+SPENDING_COVERAGE_WARNING = (
+    "These are payments of citywide agencies in every spending category, such as contracts, "
+    "capital contracts, payroll, and trust and agency, which spending_category names for each "
+    "row. Payments of other government entities, such as NYCEDC and NYCHA, are separate in "
+    "Checkbook and not included."
+)
+# official: spending.html, spending_category: "For total spending, the user shall not include
+# the script for spending category in the request xml", and type_of_data lists Spending_OGE
+# and Spending_NYCHA apart from Spending.
+
+SPENDING_NO_MATCH_WARNING = (
+    "No payment matched. Before you report that none were made, check the contract ID, the "
+    "start of the payee name, the agency code, and the fiscal year."
+)
+
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})
 
 
@@ -279,7 +392,7 @@ def _unavailable(reason: str, *, http_status: int | None = None) -> SourceQueryE
         public_message=(
             "Checkbook NYC's data interface is not available right now "
             f"({reason}). Nothing was retried. Try again later, or ask the reporter to look "
-            "the contract up on www.checkbooknyc.com."
+            "the record up on www.checkbooknyc.com."
         ),
     )
 
@@ -324,27 +437,71 @@ def request_body(
     agency_code: str | None = None,
     vendor_code: str | None = None,
     contract_id: str | None = None,
+    pin: str | None = None,
 ) -> str:
     """The XML request body. Every value has passed a strict pattern and is escaped."""
-    criteria = [_criterion("status", status), _criterion("category", category)]
-    for name, value in (
-        ("fiscal_year", None if fiscal_year is None else str(fiscal_year)),
-        ("agency_code", agency_code),
-        ("vendor_code", vendor_code),
-        ("contract_id", contract_id),
-    ):
-        if value is not None:
-            criteria.append(_criterion(name, value))
+    return _request(
+        "Contracts",
+        (
+            ("status", status),
+            ("category", category),
+            ("fiscal_year", None if fiscal_year is None else str(fiscal_year)),
+            ("agency_code", agency_code),
+            ("vendor_code", vendor_code),
+            ("contract_id", contract_id),
+            ("pin", pin),
+        ),
+        fields,
+        offset,
+        limit,
+    )
+
+
+def spending_request_body(
+    *,
+    fields: Sequence[str],
+    offset: int,
+    limit: int,
+    fiscal_year: int | None = None,
+    agency_code: str | None = None,
+    contract_id: str | None = None,
+    payee_name: str | None = None,
+) -> str:
+    """The XML request body for payments. Every value has passed a strict pattern."""
+    return _request(
+        "Spending",
+        (
+            ("fiscal_year", None if fiscal_year is None else str(fiscal_year)),
+            ("agency_code", agency_code),
+            ("contract_id", contract_id),
+            ("payee_name", payee_name),
+        ),
+        fields,
+        offset,
+        limit,
+    )
+
+
+def _request(
+    type_of_data: str,
+    criteria: Sequence[tuple[str, str | None]],
+    fields: Sequence[str],
+    offset: int,
+    limit: int,
+) -> str:
+    given = "".join(_criterion(name, value) for name, value in criteria if value is not None)
     columns = "".join(f"<column>{escape(field)}</column>" for field in fields)
     return (
-        "<request><type_of_data>Contracts</type_of_data>"
+        f"<request><type_of_data>{type_of_data}</type_of_data>"
         f"<records_from>{offset + 1}</records_from><max_records>{limit}</max_records>"
-        f"<search_criteria>{''.join(criteria)}</search_criteria>"
+        f"<search_criteria>{given}</search_criteria>"
         f"<response_columns>{columns}</response_columns></request>"
     )
 
 
-def parse_response(content: bytes, fields: Sequence[str]) -> tuple[int, list[dict], list[str]]:
+def parse_response(
+    content: bytes, fields: Sequence[str], rows_element: str = "contract_transactions"
+) -> tuple[int, list[dict], list[str]]:
     """The record count, the rows with the requested fields, and fields some row lacked.
 
     A body that is not the interface's XML, such as an HTML page, means the source is
@@ -384,7 +541,7 @@ def parse_response(content: bytes, fields: Sequence[str]) -> tuple[int, list[dic
         raise _unavailable("its XML gave no record count")
     rows: list[dict] = []
     missing: set[str] = set()
-    for transaction in root.iterfind("result_records/contract_transactions/transaction"):
+    for transaction in root.iterfind(f"result_records/{rows_element}/transaction"):
         values = {child.tag: (child.text or "").strip() for child in transaction}
         missing.update(field for field in fields if field not in values)
         rows.append({field: values.get(field) or None for field in fields})
@@ -432,9 +589,37 @@ class CheckbookNyc:
         self, *, client: httpx.AsyncClient | None = None, pacing: LookupPacing = _PACING
     ) -> None:
         self._http = FixedHostClient(
-            source_name=SOURCE_NAME, client=client, max_response_bytes=MAX_RESPONSE_BYTES
+            source_name=SOURCE_NAME,
+            client=client,
+            max_response_bytes=MAX_RESPONSE_BYTES,
+            timeout_seconds=TIMEOUT_SECONDS,
         )
+        # Contract and payment lookups share this pacing, so the host sees one request at a
+        # time from this process whichever tool sends it.
         self._pacing = pacing
+
+    async def _send(self, body: str) -> bytes:
+        """POST one request body and return the answer, or raise why it is unusable."""
+        try:
+            http_status, content = await self._http.send(
+                "POST",
+                _ENDPOINT,
+                content=body.encode(),
+                headers={
+                    "Accept": "application/xml, text/xml",
+                    "Content-Type": "application/xml",
+                },
+            )
+        except SourceUnreachable as exc:
+            raise _unavailable("the connection failed") from exc
+        except SourceResponseTooLarge as exc:
+            raise _unavailable(
+                f"its answer was larger than the {MAX_RESPONSE_BYTES // (1024 * 1024)} MB "
+                "this server reads; narrow the filters"
+            ) from exc
+        if http_status != 200:
+            raise _unavailable(f"HTTP {http_status}", http_status=http_status)
+        return content
 
     def search_contracts(
         self,
@@ -446,6 +631,7 @@ class CheckbookNyc:
         vendor_code: str | None = None,
         vendor_name: str | None = None,
         contract_id: str | None = None,
+        pin: str | None = None,
         limit: int = DEFAULT_LIMIT,
         offset: int = 0,
     ) -> PreparedLookup:
@@ -505,16 +691,33 @@ class CheckbookNyc:
                 "such as CT185020221402086.",
             )
         )
+        procurement_id = (
+            None
+            if pin is None
+            else _pattern(
+                pin.upper() if isinstance(pin, str) else pin,
+                "pin",
+                _PIN,
+                "Give pin as the contract's procurement ID (PIN) exactly as a notice or "
+                "Checkbook gives it, letters and digits only, such as 85626W0045001.",
+            )
+        )
         name = None if vendor_name is None else _vendor_words(vendor_name)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
             raise _invalid("limit", f"Give limit as a whole number from 1 to {MAX_LIMIT}.")
         if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_OFFSET:
             raise _invalid("offset", f"Give offset as a whole number from 0 to {MAX_OFFSET}.")
-        if agency is None and vendor is None and contract is None and fiscal_year is None:
+        if (
+            agency is None
+            and vendor is None
+            and contract is None
+            and procurement_id is None
+            and fiscal_year is None
+        ):
             raise _invalid(
                 None,
-                "Give at least one of contract_id, agency_code, vendor_code, or fiscal_year. "
-                "vendor_name only narrows the rows those filters return.",
+                "Give at least one of contract_id, pin, agency_code, vendor_code, or "
+                "fiscal_year. vendor_name only narrows the rows those filters return.",
             )
 
         kind = "pending" if status == "pending" else "revenue" if category == "revenue" else "prime"
@@ -537,6 +740,7 @@ class CheckbookNyc:
             agency_code=agency,
             vendor_code=vendor,
             contract_id=contract,
+            pin=procurement_id,
         )
         arguments = {
             "status": status,
@@ -546,31 +750,13 @@ class CheckbookNyc:
             "vendor_code": vendor,
             "vendor_name": name,
             "contract_id": contract,
+            "pin": procurement_id,
             "limit": limit,
             "offset": offset,
         }
 
         async def run() -> Lookup:
-            try:
-                http_status, content = await self._http.send(
-                    "POST",
-                    _ENDPOINT,
-                    content=body.encode(),
-                    headers={
-                        "Accept": "application/xml, text/xml",
-                        "Content-Type": "application/xml",
-                    },
-                )
-            except SourceUnreachable as exc:
-                raise _unavailable("the connection failed") from exc
-            except SourceResponseTooLarge as exc:
-                raise _unavailable(
-                    f"its answer was larger than the {MAX_RESPONSE_BYTES // (1024 * 1024)} MB "
-                    "this server reads; narrow the filters"
-                ) from exc
-            if http_status != 200:
-                raise _unavailable(f"HTTP {http_status}", http_status=http_status)
-            total, read, missing = parse_response(content, fields)
+            total, read, missing = parse_response(await self._send(body), fields)
             words = _whole_words(name) if name is not None else None
             # Keep rows in source order up to limit. A vendor name search reads more rows
             # than it returns, so when it fills limit it counts as having read only up to
@@ -652,6 +838,8 @@ class CheckbookNyc:
                 )
             elif not rows and not more:
                 warnings.insert(0, NO_MATCH_WARNING)
+                if procurement_id is not None:
+                    warnings.insert(1, PIN_NO_MATCH_WARNING)
             if vendor is not None or words is not None:
                 names = _vendor_names(rows, kind)
                 if names:
@@ -725,6 +913,216 @@ class CheckbookNyc:
                     "rows carry and confirm with the reporter which vendor is meant.",
                 )
             return Lookup(result=result, row_grain=ROW_GRAIN[kind], warnings=warnings, rules=rules)
+
+        return self._pacing.prepare(CHECKBOOK_HOST, arguments, run)
+
+    def search_spending(
+        self,
+        *,
+        contract_id: str | None = None,
+        payee_name: str | None = None,
+        agency_code: str | None = None,
+        fiscal_year: int | None = None,
+        limit: int = DEFAULT_LIMIT,
+        offset: int = 0,
+    ) -> PreparedLookup:
+        """Validate one payment search without touching the network; return it ready to run."""
+        contract = (
+            None
+            if contract_id is None
+            else _pattern(
+                contract_id.upper() if isinstance(contract_id, str) else contract_id,
+                "contract_id",
+                _CONTRACT_ID,
+                "Give contract_id as the full Checkbook contract ID, letters and digits only, "
+                "such as CT105720258804024.",
+            )
+        )
+        payee = None
+        if payee_name is not None:
+            payee = " ".join(payee_name.split()) if isinstance(payee_name, str) else ""
+            if not (
+                MIN_PAYEE_NAME_LENGTH <= len(payee) <= MAX_PAYEE_NAME_LENGTH
+                and _PAYEE_NAME.fullmatch(payee)
+            ):
+                raise _invalid(
+                    "payee_name",
+                    f"Give payee_name as the first {MIN_PAYEE_NAME_LENGTH} to "
+                    f"{MAX_PAYEE_NAME_LENGTH} characters of the payee's name, in letters, "
+                    "digits, spaces, and & . , ' / -, such as WINGGLEE.",
+                )
+        agency = (
+            None
+            if agency_code is None
+            else _pattern(
+                agency_code,
+                "agency_code",
+                _AGENCY_CODE,
+                "Give agency_code as the paying agency's three-digit Checkbook code, such as "
+                "850 for the Department of Design and Construction.",
+            )
+        )
+        if fiscal_year is not None and (
+            isinstance(fiscal_year, bool)
+            or not isinstance(fiscal_year, int)
+            or not MIN_FISCAL_YEAR <= fiscal_year <= MAX_FISCAL_YEAR
+        ):
+            raise _invalid(
+                "fiscal_year", "Give fiscal_year as a four-digit city fiscal year, such as 2026."
+            )
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
+            raise _invalid("limit", f"Give limit as a whole number from 1 to {MAX_LIMIT}.")
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_OFFSET:
+            raise _invalid("offset", f"Give offset as a whole number from 0 to {MAX_OFFSET}.")
+        if contract is None and payee is None and agency is None:
+            raise _invalid(
+                None,
+                "Give at least one of contract_id, payee_name, or agency_code. fiscal_year "
+                "only narrows them.",
+            )
+        if contract is None and fiscal_year is None:
+            raise _invalid(
+                "fiscal_year",
+                "Give fiscal_year with payee_name or agency_code. Checkbook failed on a search "
+                "by payee and agency over all years.",
+            )
+        # checked 2026-12-26: payee_name WINGGLEE and agency 057 with no fiscal year got HTTP
+        # 503 after 16.6 seconds, and wingglee with agency 057 for fiscal 2025 answered in 6.4.
+
+        body = spending_request_body(
+            fields=SPENDING_FIELDS,
+            offset=offset,
+            limit=limit,
+            fiscal_year=fiscal_year,
+            agency_code=agency,
+            contract_id=contract,
+            payee_name=payee,
+        )
+        arguments = {
+            "contract_id": contract,
+            "payee_name": payee,
+            "agency_code": agency,
+            "fiscal_year": fiscal_year,
+            "limit": limit,
+            "offset": offset,
+        }
+
+        async def run() -> Lookup:
+            total, read, missing = parse_response(
+                await self._send(body), SPENDING_FIELDS, "spending_transactions"
+            )
+            if not read and offset < total:
+                raise _unavailable(f"it counted {total:,} rows and returned none")
+            # official: spending.json, contract_id maps to reference_document_number with column
+            # type "like", a match at the start of an ID, as for contracts.
+            rows: list[dict] = []
+            prefixed = no_id = 0
+            for row in read:
+                if contract is not None and row.get("contract_id") != contract:
+                    if row.get("contract_id") is None:
+                        no_id += 1
+                    else:
+                        prefixed += 1
+                    continue
+                rows.append(row)
+            scanned_to = offset + len(read)
+            more = scanned_to < total
+            next_offset = scanned_to if more and scanned_to <= MAX_OFFSET else None
+            warnings: list[str] = []
+            if more:
+                step = (
+                    f"Call again with offset {next_offset} and the same filters for the next rows."
+                    if next_offset is not None
+                    else "The paging limit was reached. Narrow the filters."
+                )
+                warnings.append(
+                    f"Partial result: Checkbook counts {total:,} payment rows for these filters. "
+                    f"This call read rows {offset + 1:,} to {scanned_to:,}. {step}"
+                )
+            if prefixed:
+                warnings.append(
+                    "Checkbook matches contract_id as the start of an ID. OpenCivicQuery kept "
+                    f"only exact matches and left out {prefixed} rows whose ID only starts "
+                    "with it."
+                )
+            if no_id:
+                warnings.append(f"Left out {no_id} rows that carried no contract ID.")
+            if offset:
+                warnings.append(
+                    f"This page skips the first {offset:,} rows. Checkbook orders rows by "
+                    "amount and then by line, and the data can change between calls, so pages "
+                    "can overlap or miss rows. Two lines of one payment can look identical, so "
+                    "a repeated row is not proof of overlap."
+                )
+            if total and offset >= total:
+                warnings.insert(0, f"The offset {offset:,} is past the last of the {total:,} rows.")
+            elif not rows and not more:
+                warnings.insert(0, SPENDING_NO_MATCH_WARNING)
+            if payee is not None:
+                warnings.append(PAYEE_NAME_WARNING)
+                names = list(
+                    dict.fromkeys(
+                        name
+                        for name in (_clean(row.get("payee_name")) for row in rows)
+                        if name is not None
+                    )
+                )
+                if names:
+                    listed = "; ".join(names[:MAX_NAMES_LISTED])
+                    extra = len(names) - MAX_NAMES_LISTED
+                    warnings.append(
+                        f"The rows returned name {len(names)} distinct payee "
+                        f"{'name' if len(names) == 1 else 'names'}: {listed}"
+                        + (f"; and {extra} more" if extra > 0 else "")
+                        + ". Say which of them the figures cover."
+                    )
+            if any(row.get("sub_vendor") == "Yes" for row in rows):
+                warnings.append(SPENDING_SUB_VENDOR_WARNING)
+            warnings += [SPENDING_ORDER_WARNING, SPENDING_COVERAGE_WARNING]
+            if missing:
+                warnings.insert(
+                    0,
+                    "Checkbook omitted these fields from one or more rows: "
+                    f"{', '.join(missing)}.",
+                )
+            warnings.append(FRESHNESS_WARNING)
+            completeness = Completeness.COMPLETE
+            if more:
+                completeness = Completeness.TRUNCATED
+            elif contract is not None and "contract_id" in missing:
+                completeness = Completeness.LIMITED
+            schema = {"fields": list(SPENDING_FIELDS), "missing_fields": missing}
+            result = SourceQueryResult(
+                dataset_id="spending/citywide",
+                dataset_name="Checkbook NYC: payments of citywide agencies",
+                domain=CHECKBOOK_HOST,
+                source_url=SITE_URL,
+                query=body,
+                query_url=None,
+                rows=rows,
+                returned_row_count=len(rows),
+                completeness=completeness,
+                next_query_args={"offset": next_offset} if next_offset is not None else None,
+                schema_sha256=hashlib.sha256(
+                    json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest(),
+            )
+            rules = [
+                "Name Checkbook NYC, the New York City Comptroller's site, as the source, and "
+                "give the contract ID and issue date beside every payment you describe.",
+                "Count the city's payments by distinct document_id, never by rows, and total "
+                "check_amount over every row, keeping rows that look identical.",
+                "Say whether a total includes payments to subcontractors (sub_vendor Yes).",
+            ]
+            if payee is not None:
+                rules.insert(
+                    0,
+                    "Before you total or attribute amounts, name the payee names the rows "
+                    "carry and confirm with the reporter which payee is meant.",
+                )
+            return Lookup(
+                result=result, row_grain=SPENDING_ROW_GRAIN, warnings=warnings, rules=rules
+            )
 
         return self._pacing.prepare(CHECKBOOK_HOST, arguments, run)
 

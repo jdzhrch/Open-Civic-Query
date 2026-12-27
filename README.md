@@ -2,7 +2,7 @@
 
 OpenCivicQuery lets your AI assistant look up government records and show evidence an editor can check. It is an MCP server, so reporters can ask in plain language from Claude, ChatGPT, or any other MCP client.
 
-It reads city and county meetings, agendas and member votes from Legistar; datasets on every Socrata open data portal, such as 311 complaints, permits, evictions, police incidents and campaign money; San Francisco’s city website, records requests, meeting video captions, Budget and Legislative Analyst reports, election results and school board agendas; New York City contracts; state bills and votes; bills of Congress and bill text; federal court opinions; federal awards; SEC filings; nonprofit tax filings; and Census estimates and an address’s census geography.
+It reads city and county meetings, agendas and member votes from Legistar; datasets on every Socrata open data portal, such as 311 complaints, permits, evictions, police incidents and campaign money; San Francisco’s city website, records requests, meeting video captions, Budget and Legislative Analyst reports, election results and school board agendas; New York City contracts and payments; state bills and votes; bills of Congress and bill text; federal court opinions; federal awards; SEC filings; nonprofit tax filings; and Census estimates and an address’s census geography.
 
 Status: early development. The interface may change.
 
@@ -30,12 +30,42 @@ The New York City pack also documents City Record notices, city payroll, CCRB of
 allegations and penalties, conflicts of interest enforcement, HPD complaints, violations,
 registrations and contacts, ACRIS property records, PLUTO tax lots, and eLobbyist reports.
 
+## Describe a Socrata dataset
+
+`describe_dataset` returns a dataset’s columns with the descriptions in the portal’s
+metadata, its last update time, and what a source pack documents about it. It also lists
+the files the publisher attached, with a link to each.
+
+Many datasets leave some columns without a description and attach a data dictionary
+instead. When a column has no description and an attached xlsx or pdf file is named as a
+data dictionary, `describe_dataset` reads that one file in the same call. Such names hold
+dictionary, metadata, or data description, or start with DD_ or MD_; a name that holds
+dictionary is read first. A dictionary of up to 16,000 characters comes back whole. A
+longer one, such as PLUTO’s 55-page PDF, comes back as a note that gives its length, with
+the link. The answer names the file, and its text stays apart from the column
+descriptions, since it is the publisher’s file and the metadata did not say it. Columns
+that Socrata adds itself, whose field names start with a colon, do not count as
+undescribed.
+
+A portal answers a file link with a redirect to its file store. The server follows that
+redirect once, by hand, and only over HTTPS to the one store host
+`sa-core-blob-storage-us-east-1-fedramp-prod.s3-fips.us-east-1.amazonaws.com`, without the
+Socrata app token. It reads at most 4 MB, parses the file off the event loop, refuses an
+XML part that declares a document type, and gives up after five seconds. When the file is
+missing, unreadable, or slow, the description still arrives, and the dictionary’s note says
+that it was not read and links to it. A docx or zip file is listed and not read. Nothing is
+stored.
+
 ## Search and page through Socrata results
 
 `query_dataset` accepts `full_text` to search [Socrata’s index across fields](https://dev.socrata.com/docs/queries/search.html).
-It uses word stems and can match different words in different fields. Inspect the source
-fields before you rely on a match. Use a date range, an exact value, or a prefix to narrow
-a query if the portal cannot complete a large scan.
+It matches rows that hold every word, in any order and in any field, and it uses word
+stems; quotes do not make a phrase. On a large table it is the fast way to find a name or an
+address: on 2026-12-26, on New York City’s 311 table, it counted one address in 0.5 seconds,
+where an exact match took 2.2 seconds and `upper(...) like '%...%'` took 14.2, since that
+reads every row. Because it looks in every field, it found 1,071 rows to the exact match’s
+1,065, so check which field matched before you count. Use a date range, an exact value, or
+a prefix to narrow a query if the portal cannot complete a large scan.
 
 To page through results, set `order_by` on the first request. End the order with a
 unique tie breaker, such as `:id` for ungrouped source rows. If the answer gives
@@ -138,13 +168,17 @@ because USAspending no longer reports correctly there whether more awards follow
 the filters to reach the rest. USAspending breaks off some long answers; the tool then
 reads the same awards in smaller requests and says so.
 
-## New York City contracts
+## New York City contracts and payments
 
-`search_nyc_contracts` searches the contracts of New York City agencies on [Checkbook NYC](https://www.checkbooknyc.com/), the City Comptroller’s site. It filters by a full contract ID, the agency’s three-digit code, a vendor code, or the city fiscal year in which contracts were registered, for registered or pending contracts and for expense, revenue, or all contracts. Rows give the vendor, agency, purpose, original and current amounts, amount spent, version, start, end, and registration dates, award method, contract type, and procurement ID (PIN), in Checkbook’s own field names.
+`search_nyc_contracts` searches the contracts of New York City agencies on [Checkbook NYC](https://www.checkbooknyc.com/), the City Comptroller’s site. It filters by a full contract ID, a procurement ID (PIN), the agency’s three-digit code, a vendor code, or the city fiscal year in which contracts were registered, for registered or pending contracts and for expense, revenue, or all contracts. Rows give the vendor, agency, purpose, original and current amounts, amount spent, version, start, end, and registration dates, award method, contract type, and procurement ID (PIN), in Checkbook’s own field names.
 
-The server reads one path, `/api` on `www.checkbooknyc.com`, which takes an XML request body by POST and answers in XML, as the [interface reference](https://github.com/NYCComptroller/Checkbook/blob/master/source/web/modules/custom/checkbook_api/src/HTMLDocumenation/contracts.html) in the Comptroller’s repository describes. It needs no key, never follows a redirect, runs one lookup at a time per process with at least one second between requests, and pauses for 60 seconds after HTTP 429. Every value a caller gives passes a strict pattern and is escaped before it enters the request body. The response records that body as the query, since there is no rerunnable link. An answer that is not the interface’s XML is reported as the source being unavailable, and nothing is retried.
+The server reads one path, `/api` on `www.checkbooknyc.com`, which takes an XML request body by POST and answers in XML, as the [interface reference](https://github.com/NYCComptroller/Checkbook/blob/master/source/web/modules/custom/checkbook_api/src/HTMLDocumenation/contracts.html) in the Comptroller’s repository describes. It needs no key, never follows a redirect, runs one lookup at a time per process with at least one second between requests, and pauses for 60 seconds after HTTP 429. The contract and payment tools share that one queue, and each request waits up to 35 seconds for an answer. Every value a caller gives passes a strict pattern and is escaped before it enters the request body. The response records that body as the query, since there is no rerunnable link. An answer that is not the interface’s XML is reported as the source being unavailable, and nothing is retried.
 
 Checkbook matches a contract ID as the start of an ID, so the tool keeps exact matches only. The interface has no vendor name filter. `vendor_name` keeps the rows, among those the other filters return, whose vendor name holds the words as whole words (the subcontractor’s name on a subcontractor row), and the answer lists the distinct vendor names it kept. With `vendor_name`, each call checks up to 2,000 rows and returns at most `limit` matches; when it reaches `limit` first, the next page starts at the row after the last match. A vendor code matches the vendor as a prime vendor or as a subcontractor. Registered expense contracts fill one row for the prime vendor and one for each subcontractor, so contracts are counted by distinct ID. Without a fiscal year, each contract shows its latest registered version; with one, the rows are contracts registered that year as they stood then. The interface does not list a contract’s amendments one by one, and it reports no update time. When Checkbook counts more rows than one call reads, the answer is partial and gives `next_query_args` with the offset of the next page.
+
+Checkbook matches a PIN exactly, as the notice or the contract gives it. It may hold a contract’s current version under the PIN with an amendment suffix: on 2026-12-26, PIN 00226W0002001A002 found contract CT100220268801960 at version 12 and 00226W0002001 found nothing, while 85626W0045001 found CT185620268807164 at version 5. An answer with no match for a PIN says so, and the tool does not try other forms of the PIN.
+
+`search_nyc_spending` searches the payments of New York City agencies on Checkbook NYC, as the [spending interface reference](https://github.com/NYCComptroller/Checkbook/blob/master/source/web/modules/custom/checkbook_api/src/HTMLDocumenation/spending.html) describes them: checks and electronic funds transfers, by full contract ID, the start of the payee’s name, the agency’s three-digit code, and the city fiscal year in which the payment was issued. A search by payee or agency needs a fiscal year; on 2026-12-26 one over all years failed on Checkbook’s side. Rows give the issue date, amount, payee, contract ID, agency, department, budget code, expense category, spending category, capital project, and document ID, in Checkbook’s own field names. One row is one line of a payment, and one payment can fill several rows with the same document ID, some of them identical, so payments are counted by distinct document ID and a total keeps every row. Rows come largest amount first, not by date. Rows with `sub_vendor` Yes are payments to a subcontractor under the prime contractor in `associated_prime_vendor`, and they are totaled apart from the city’s own payments. Checkbook matches `payee_name` without regard to capitals at the start of the payee’s name or of a later word in it, and the answer lists the payee names it found, since one company can be paid under several names. Payments carry the contract ID, not the PIN. They cover every spending category, payroll included, and leave out NYCEDC and NYCHA, which Checkbook keeps apart.
 
 ## State legislature bills
 
