@@ -10,6 +10,7 @@ from opencivicquery.models import Completeness
 from opencivicquery.service import UPSTREAM_DEADLINE_SECONDS
 from opencivicquery.sources.base import SourceQueryError
 from opencivicquery.sources.checkbook_nyc import (
+    CAPITAL_AGENCY_WARNING,
     CHECKBOOK_HOST,
     FISCAL_YEAR_WARNING,
     LATEST_VERSION_WARNING,
@@ -18,6 +19,7 @@ from opencivicquery.sources.checkbook_nyc import (
     PAYEE_NAME_WARNING,
     PENDING_WARNING,
     PIN_NO_MATCH_WARNING,
+    PROJECT_SPACES_WARNING,
     SPENDING_FIELDS,
     SPENDING_NO_MATCH_WARNING,
     SPENDING_ORDER_WARNING,
@@ -123,6 +125,14 @@ SUB_PAYMENT = CHECK | {
     "sub_vendor": "Yes",
     "associated_prime_vendor": "IPC RESILIENCY PARTNERS",
 }
+# A capital payment shaped after the live answers for code 850SANDRESM1 on 2026-12-26, filed
+# under the agency whose budget pays; the other fields are CHECK's.
+CAPITAL = CHECK | {
+    "agency": "Department of Citywide Administrative Services",
+    "spending_category": "Capital Contracts",
+    "capital_project": "850SANDRESM1100",
+}
+CAPITAL_CD2 = CAPITAL | {"capital_project": "850SANDRESM1CD2"}
 
 
 def answer(
@@ -880,6 +890,111 @@ async def test_a_spending_403_is_reported_as_unavailable_and_not_retried() -> No
     assert len(requests) == 1
 
 
+@pytest.mark.asyncio
+async def test_capital_project_sends_the_code_in_capitals_and_lists_the_codes() -> None:
+    source, requests = source_answering(spending([CAPITAL, CAPITAL_CD2, CAPITAL]))
+
+    found = await source.search_spending(capital_project=" 850sandresm1 ").run()
+
+    body = requests[0].content.decode()
+    assert (
+        "<name>capital_project_code</name><type>value</type><value>850SANDRESM1</value>" in body
+    )
+    assert "<name>fiscal_year</name>" not in body
+    assert len(found.result.rows) == 3
+    [note] = [w for w in found.warnings if w.startswith("Checkbook matches capital_project")]
+    assert "payment rows under every code that begins with 850SANDRESM1" in note
+    assert "2 distinct codes: 850SANDRESM1100; 850SANDRESM1CD2." in note
+    assert CAPITAL_AGENCY_WARNING not in found.warnings
+
+
+@pytest.mark.asyncio
+async def test_more_than_twenty_capital_project_codes_are_counted_past_the_list() -> None:
+    rows = [CAPITAL | {"capital_project": f"850SANDRESM1{n:03d}"} for n in range(23)]
+    source, _ = source_answering(spending(rows, count=186))
+
+    found = await source.search_spending(capital_project="850SANDRESM1", fiscal_year=2025).run()
+
+    [note] = [w for w in found.warnings if w.startswith("Checkbook matches capital_project")]
+    assert "23 distinct codes: 850SANDRESM1000;" in note
+    assert "850SANDRESM1019; and 3 more." in note
+    assert "850SANDRESM1020" not in note
+    assert found.result.completeness == Completeness.TRUNCATED
+
+
+@pytest.mark.asyncio
+async def test_a_capital_project_code_keeps_its_inner_spaces() -> None:
+    row = CAPITAL | {"capital_project": "841HBKBQE   019"}
+    source, requests = source_answering(spending([row]))
+
+    found = await source.search_spending(capital_project="841hbkbqe   019").run()
+
+    assert "<value>841HBKBQE   019</value>" in requests[0].content.decode()
+    assert any("1 distinct code: 841HBKBQE   019." in w for w in found.warnings)
+
+
+@pytest.mark.asyncio
+async def test_a_capital_project_with_a_space_that_finds_nothing_says_why() -> None:
+    source, _ = source_answering(spending([], count=0))
+
+    found = await source.search_spending(capital_project="841HBKBQE 019").run()
+
+    assert found.warnings[:2] == [SPENDING_NO_MATCH_WARNING, PROJECT_SPACES_WARNING]
+    assert not any("distinct code" in w for w in found.warnings)
+
+    source, _ = source_answering(spending([], count=0))
+    found = await source.search_spending(capital_project="850SANDRESM9").run()
+    assert found.warnings[0] == SPENDING_NO_MATCH_WARNING
+    assert PROJECT_SPACES_WARNING not in found.warnings
+
+
+@pytest.mark.asyncio
+async def test_three_digits_of_a_capital_project_need_no_fiscal_year() -> None:
+    source, requests = source_answering(spending([CAPITAL], count=218015))
+
+    found = await source.search_spending(capital_project="850", limit=1).run()
+
+    assert "<value>850</value>" in requests[0].content.decode()
+    assert found.result.next_query_args == {"offset": 1}
+
+
+@pytest.mark.asyncio
+async def test_capital_project_narrows_an_agency_or_payee_search() -> None:
+    source, requests = source_answering(spending([CAPITAL]))
+
+    found = await source.search_spending(
+        capital_project="850", agency_code="856", payee_name="WINGGLEE", fiscal_year=2025
+    ).run()
+
+    body = requests[0].content.decode()
+    assert "<name>capital_project_code</name><type>value</type><value>850</value>" in body
+    assert "<name>agency_code</name><type>value</type><value>856</value>" in body
+    assert found.warnings.count(CAPITAL_AGENCY_WARNING) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rows", [[CHECK], [CAPITAL], []])
+async def test_every_agency_search_says_where_capital_payments_are_filed(
+    rows: list[dict[str, str]],
+) -> None:
+    source, _ = source_answering(spending(rows))
+
+    found = await source.search_spending(agency_code="850", fiscal_year=2025).run()
+
+    assert found.warnings.count(CAPITAL_AGENCY_WARNING) == 1
+    assert "capital_project or contract_id" in CAPITAL_AGENCY_WARNING
+
+
+@pytest.mark.asyncio
+async def test_a_search_without_agency_code_leaves_out_the_capital_filing_note() -> None:
+    source, _ = source_answering(spending([CHECK]))
+
+    found = await source.search_spending(contract_id="CT105720258804024").run()
+
+    assert CAPITAL_AGENCY_WARNING not in found.warnings
+    assert not any(w.startswith("Checkbook matches capital_project") for w in found.warnings)
+
+
 @pytest.mark.parametrize(
     ("arguments", "argument"),
     [
@@ -887,6 +1002,19 @@ async def test_a_spending_403_is_reported_as_unavailable_and_not_retried() -> No
         ({"fiscal_year": 2025}, None),
         ({"payee_name": "WINGGLEE"}, "fiscal_year"),
         ({"agency_code": "850"}, "fiscal_year"),
+        ({"capital_project": "850", "agency_code": "856"}, "fiscal_year"),
+        ({"capital_project": "850SANDRESM1", "payee_name": "WINGGLEE"}, "fiscal_year"),
+        ({"capital_project": "SANDRESM1"}, "capital_project"),
+        ({"capital_project": "85"}, "capital_project"),
+        ({"capital_project": "850SAND%"}, "capital_project"),
+        ({"capital_project": "850SAND_RESM"}, "capital_project"),
+        ({"capital_project": "850SAND<x/>"}, "capital_project"),
+        ({"capital_project": "850SAND\tRESM"}, "capital_project"),
+        ({"capital_project": "850SANDRESM1.00"}, "capital_project"),
+        ({"capital_project": "850SANDRESM11000"}, "capital_project"),
+        ({"capital_project": "８５０SANDRESM1"}, "capital_project"),
+        ({"capital_project": "   "}, "capital_project"),
+        ({"capital_project": 850}, "capital_project"),
         ({"payee_name": "WI", "fiscal_year": 2025}, "payee_name"),
         ({"payee_name": "   ", "fiscal_year": 2025}, "payee_name"),
         ({"payee_name": "WING.*", "fiscal_year": 2025}, "payee_name"),

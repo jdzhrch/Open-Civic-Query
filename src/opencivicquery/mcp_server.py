@@ -37,6 +37,9 @@ from opencivicquery.sources.census_data import CENSUS_DATA_HOST, MAX_VARIABLES, 
 from opencivicquery.sources.census_geocoder import MAX_ADDRESS_LENGTH, CensusGeocoder
 from opencivicquery.sources.checkbook_nyc import CHECKBOOK_HOST, CheckbookNyc
 from opencivicquery.sources.checkbook_nyc import DEFAULT_LIMIT as CHECKBOOK_DEFAULT_LIMIT
+from opencivicquery.sources.checkbook_nyc import (
+    MAX_CAPITAL_PROJECT_LENGTH as CHECKBOOK_MAX_PROJECT,
+)
 from opencivicquery.sources.checkbook_nyc import MAX_FISCAL_YEAR as CHECKBOOK_MAX_YEAR
 from opencivicquery.sources.checkbook_nyc import MAX_LIMIT as CHECKBOOK_MAX_LIMIT
 from opencivicquery.sources.checkbook_nyc import MAX_OFFSET as CHECKBOOK_MAX_OFFSET
@@ -1455,15 +1458,19 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "Who did a New York City agency pay, when, how much, and under which contract or "
             "capital project? Find payments (checks and electronic funds transfers) of New York "
             "City agencies on Checkbook NYC, the City Comptroller's site: by contract ID, the "
-            "start of the payee's name, agency code, and city fiscal year of payment. Rows give "
-            "the issue date, amount, payee, contract ID, agency, department, budget code, "
-            "expense category, spending category, capital project, and document ID. One payment "
-            "can fill several rows, one per line, so count payments by distinct document_id. "
-            "Rows come largest amount first; payments to subcontractors are marked sub_vendor "
-            "Yes. Payments carry the contract ID, not the PIN: find the contract ID with "
-            "search_nyc_contracts first. Use next_query_args with the same filters for the next "
-            "page. Same response shape and rules as query_dataset; the response carries the "
-            "exact request body instead of a rerunnable link."
+            "start of a capital project code, the start of the payee's name, agency code, and "
+            "city fiscal year of payment. Rows give the issue date, amount, payee, contract ID, "
+            "agency, department, budget code, expense category, spending category, capital "
+            "project, and document ID. One payment can fill several rows, one per line, so count "
+            "payments by distinct document_id. Rows come largest amount first; payments to "
+            "subcontractors are marked sub_vendor Yes. Checkbook files a capital contract "
+            "payment under the agency whose budget pays, so an agency that manages projects for "
+            "others, such as the Department of Design and Construction (850), can show no "
+            "capital payments; find those by capital_project or contract_id. Payments carry the "
+            "contract ID, not the PIN: find the contract ID with search_nyc_contracts first. "
+            "Use next_query_args with the same filters for the next page. Same response shape "
+            "and rules as query_dataset; the response carries the exact request body instead of "
+            "a rerunnable link."
         ),
     )
     async def search_nyc_spending(
@@ -1494,11 +1501,23 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             str | None,
             Field(
                 description=(
-                    "The paying agency's three-digit Checkbook code, such as 850 for the "
-                    "Department of Design and Construction. Needs fiscal_year."
+                    "The paying agency's three-digit Checkbook code, such as 057 for the Fire "
+                    "Department. Needs fiscal_year."
                 ),
                 min_length=3,
                 max_length=3,
+            ),
+        ] = None,
+        capital_project: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "The start of a capital project code, such as 850SANDRESM1; codes begin "
+                    "with three digits, and Checkbook matches every code that begins with the "
+                    "value."
+                ),
+                min_length=3,
+                max_length=CHECKBOOK_MAX_PROJECT,
             ),
         ] = None,
         fiscal_year: Annotated[
@@ -1506,8 +1525,8 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             Field(
                 description=(
                     "City fiscal year (July 1 to June 30) in which the payments were issued, "
-                    "not the year a contract was registered. Required unless contract_id is "
-                    "given."
+                    "not the year a contract was registered. Required with payee_name or "
+                    "agency_code unless contract_id is given."
                 ),
                 ge=CHECKBOOK_MIN_YEAR,
                 le=CHECKBOOK_MAX_YEAR,
@@ -1526,6 +1545,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             "contract_id": contract_id,
             "payee_name": payee_name,
             "agency_code": agency_code,
+            "capital_project": capital_project,
             "fiscal_year": fiscal_year,
             "limit": limit,
             "offset": offset,

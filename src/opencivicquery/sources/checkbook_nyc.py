@@ -98,6 +98,18 @@ _PAYEE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 &.,'/-]*")
 # Letters, digits, and the punctuation of company names only. official: spending.json,
 # payee_name maps to vendor_name with column type "contains", which DataSetHandler.php turns
 # into a regular expression that matches the value at the start of the name or after a space.
+MAX_CAPITAL_PROJECT_LENGTH = 15
+_CAPITAL_PROJECT = re.compile(r"[0-9]{3}[A-Z0-9 -]{0,12}")
+# Three digits, then capitals, digits, spaces, and hyphens. official: spending.json,
+# capital_project_code maps to reporting_code with column type "like", a match at the start of
+# a code where % and _ are wildcards, and maxLength 15; spending.html gives the example 040A000
+# and the sample codes 039LQD122TEL001 and 801QWESTC 002. checked 2026-12-26: codes such as
+# 850SANDRESM1100, 826WWMGT-18 002, 846P-3PDHBRC505, and 841HBKBQE   019; the codes on the 591
+# rows read in four searches (agency 841 and codes 846, 850SANDRESM1, and 826WWMGT-18 002) held
+# no other characters.
+# 850SANDRESM1 found 753 rows over all years in 11.8 seconds and 186 in fiscal 2025 in 2.9,
+# under 16 distinct codes such as 850SANDRESM1100 and 850SANDRESM1CD2;
+# 850 found 13,964 for fiscal 2025 in 3.4, and SANDRESM1, without the 850, found none.
 
 _PRIME_FIELDS = (
     "prime_contract_id",
@@ -369,8 +381,33 @@ SPENDING_COVERAGE_WARNING = (
 
 SPENDING_NO_MATCH_WARNING = (
     "No payment matched. Before you report that none were made, check the contract ID, the "
-    "start of the payee name, the agency code, and the fiscal year."
+    "start of the payee name, the agency code, the start of the capital project code, and the "
+    "fiscal year."
 )
+
+CAPITAL_AGENCY_WARNING = (
+    "Checkbook files a capital contract payment under the agency whose budget pays, which can "
+    "differ from the agency that manages the project and from the agency digits in the "
+    "contract ID, so an agency that manages projects for others, such as the Department of "
+    "Design and Construction (850), can show no capital payments; find those by "
+    "capital_project or contract_id."
+)
+# checked 2026-12-26, fiscal 2025: agency 850 had 15,440 payment rows and none in Capital
+# Contracts. The 13,964 Capital Contracts rows whose capital_project starts with 850 were filed
+# under other agencies, such as Correction, Citywide Administrative Services, Environmental
+# Protection, and Parks, and 99 of the first 100 carried contract IDs that start with CT1850.
+# capital_project was filled on 100 of 100 Capital Contracts rows in each of five searches and
+# empty on contract, payroll, and other rows. Agency 841's first 200 rows for fiscal 2025
+# included Capital Contracts rows whose codes start with 850, and 35 carried contract IDs that
+# start with CT1850.
+
+PROJECT_SPACES_WARNING = (
+    "A capital project code can hold several spaces in a row, such as 841HBKBQE   019, and a "
+    "code typed with one space there matches nothing; search again with the part before the "
+    "spaces, such as 841HBKBQE."
+)
+# checked 2026-12-26: agency 841 for fiscal 2025 returned the codes 841HBKBQE   019 and
+# 841BRC231F  001.
 
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})
 
@@ -466,6 +503,7 @@ def spending_request_body(
     agency_code: str | None = None,
     contract_id: str | None = None,
     payee_name: str | None = None,
+    capital_project_code: str | None = None,
 ) -> str:
     """The XML request body for payments. Every value has passed a strict pattern."""
     return _request(
@@ -475,6 +513,7 @@ def spending_request_body(
             ("agency_code", agency_code),
             ("contract_id", contract_id),
             ("payee_name", payee_name),
+            ("capital_project_code", capital_project_code),
         ),
         fields,
         offset,
@@ -922,6 +961,7 @@ class CheckbookNyc:
         contract_id: str | None = None,
         payee_name: str | None = None,
         agency_code: str | None = None,
+        capital_project: str | None = None,
         fiscal_year: int | None = None,
         limit: int = DEFAULT_LIMIT,
         offset: int = 0,
@@ -959,7 +999,19 @@ class CheckbookNyc:
                 "agency_code",
                 _AGENCY_CODE,
                 "Give agency_code as the paying agency's three-digit Checkbook code, such as "
-                "850 for the Department of Design and Construction.",
+                "057 for the Fire Department.",
+            )
+        )
+        project = (
+            None
+            if capital_project is None
+            else _pattern(
+                capital_project.upper() if isinstance(capital_project, str) else capital_project,
+                "capital_project",
+                _CAPITAL_PROJECT,
+                f"Give capital_project as the start of a capital project code, up to "
+                f"{MAX_CAPITAL_PROJECT_LENGTH} characters: three digits, then capitals, digits, "
+                "spaces, and hyphens as the code has them, such as 850SANDRESM1.",
             )
         )
         if fiscal_year is not None and (
@@ -974,13 +1026,13 @@ class CheckbookNyc:
             raise _invalid("limit", f"Give limit as a whole number from 1 to {MAX_LIMIT}.")
         if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_OFFSET:
             raise _invalid("offset", f"Give offset as a whole number from 0 to {MAX_OFFSET}.")
-        if contract is None and payee is None and agency is None:
+        if contract is None and payee is None and agency is None and project is None:
             raise _invalid(
                 None,
-                "Give at least one of contract_id, payee_name, or agency_code. fiscal_year "
-                "only narrows them.",
+                "Give at least one of contract_id, capital_project, payee_name, or agency_code. "
+                "fiscal_year only narrows them.",
             )
-        if contract is None and fiscal_year is None:
+        if contract is None and fiscal_year is None and (payee is not None or agency is not None):
             raise _invalid(
                 "fiscal_year",
                 "Give fiscal_year with payee_name or agency_code. Checkbook failed on a search "
@@ -988,6 +1040,9 @@ class CheckbookNyc:
             )
         # checked 2026-12-26: payee_name WINGGLEE and agency 057 with no fiscal year got HTTP
         # 503 after 16.6 seconds, and wingglee with agency 057 for fiscal 2025 answered in 6.4.
+        # Over all years, capital_project 850 answered in 7.6 seconds with a count of 218,015,
+        # 850SANDRESM1 in 11.8 with 753 rows, and 826WWMGT-18 002 in 7.5 with 5 rows from
+        # fiscal 2021 to 2026.
 
         body = spending_request_body(
             fields=SPENDING_FIELDS,
@@ -997,11 +1052,13 @@ class CheckbookNyc:
             agency_code=agency,
             contract_id=contract,
             payee_name=payee,
+            capital_project_code=project,
         )
         arguments = {
             "contract_id": contract,
             "payee_name": payee,
             "agency_code": agency,
+            "capital_project": project,
             "fiscal_year": fiscal_year,
             "limit": limit,
             "offset": offset,
@@ -1058,6 +1115,8 @@ class CheckbookNyc:
                 warnings.insert(0, f"The offset {offset:,} is past the last of the {total:,} rows.")
             elif not rows and not more:
                 warnings.insert(0, SPENDING_NO_MATCH_WARNING)
+                if project is not None and " " in project:
+                    warnings.insert(1, PROJECT_SPACES_WARNING)
             if payee is not None:
                 warnings.append(PAYEE_NAME_WARNING)
                 names = list(
@@ -1076,6 +1135,30 @@ class CheckbookNyc:
                         + (f"; and {extra} more" if extra > 0 else "")
                         + ". Say which of them the figures cover."
                     )
+            if project is not None:
+                codes = list(
+                    dict.fromkeys(
+                        code
+                        for code in (row.get("capital_project") for row in rows)
+                        if code is not None and code != "N/A"
+                    )
+                )
+                note = (
+                    "Checkbook matches capital_project as the start of a code, so it returns "
+                    f"payment rows under every code that begins with {project}."
+                )
+                if codes:
+                    listed = "; ".join(codes[:MAX_NAMES_LISTED])
+                    extra = len(codes) - MAX_NAMES_LISTED
+                    note += (
+                        f" The rows returned carry {len(codes)} distinct "
+                        f"{'code' if len(codes) == 1 else 'codes'}: {listed}"
+                        + (f"; and {extra} more" if extra > 0 else "")
+                        + ". Say which of them the figures cover."
+                    )
+                warnings.append(note)
+            if agency is not None:
+                warnings.append(CAPITAL_AGENCY_WARNING)
             if any(row.get("sub_vendor") == "Yes" for row in rows):
                 warnings.append(SPENDING_SUB_VENDOR_WARNING)
             warnings += [SPENDING_ORDER_WARNING, SPENDING_COVERAGE_WARNING]
