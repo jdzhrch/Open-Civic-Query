@@ -23,3 +23,6 @@ packs:
   - ../packs/us-ca-san-francisco.yaml
   - ../packs/us-ny-new-york-city.yaml
   - ../packs/us-il-cook-county.yaml
+document_sources:
+  - ../document_sources/san-francisco.yaml
+  - ../document_sources/national.yaml

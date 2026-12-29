@@ -122,6 +122,8 @@ class Lookup:
     """Presentation rules specific to this result, most urgent first."""
     escalations: list[str] = field(default_factory=list)
     """Stable codes for the urgent rules above, for the audit record."""
+    facts: dict[str, Any] = field(default_factory=dict)
+    """What else the answer's methodology says, beside the row grain."""
 
 
 @dataclass(frozen=True)

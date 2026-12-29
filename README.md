@@ -1,8 +1,10 @@
 # OpenCivicQuery
 
-OpenCivicQuery lets your AI assistant look up government records and show evidence an editor can check. It is an MCP server, so reporters can ask in plain language from Claude, ChatGPT, or any other MCP client.
+OpenCivicQuery lets your AI assistant look up government records and other primary sources, and show evidence an editor can check. It is an MCP server, so reporters can ask in plain language from Claude, ChatGPT, or any other MCP client.
 
-It reads city and county meetings, agendas and member votes from Legistar; datasets on every Socrata open data portal, such as 311 complaints, permits, evictions, police incidents and campaign money; San Francisco’s city website, records requests, meeting video captions, Budget and Legislative Analyst reports, election results and school board agendas; New York City contracts and payments; state bills and votes; bills of Congress and bill text; federal court opinions; federal awards; SEC filings; nonprofit tax filings; and Census estimates and an address’s census geography.
+It reads city and county meetings, agendas and member votes from Legistar; datasets on every Socrata open data portal, such as 311 complaints, permits, evictions, police incidents and campaign money; San Francisco’s city website, records requests, meeting video captions, Budget and Legislative Analyst reports, election results and school board agendas; New York City contracts and payments; state bills and votes; bills of Congress and bill text; federal court opinions; federal awards; SEC filings; nonprofit tax filings; and Census estimates and an address’s census geography. It also reads what some documents say, such as San Francisco’s civil grand jury reports, supervisors’ newsletters and the articles of two San Francisco advocacy groups.
+
+When it reads a document, the answer says where the document was published and what kind it is, such as a civil grand jury report or an advocacy group’s article. An advocacy group’s article shows what the group said. Check for yourself whether it’s true.
 
 Status: early development. The interface may change.
 
@@ -120,6 +122,8 @@ Many cities and counties publish their meetings through Granicus [Legistar](http
 - `get_item_votes` lists each member’s recorded vote on one item.
 - `search_legislation` finds ordinances, resolutions, and reports by words in the title or by file number, with a link to each one’s page.
 
+For the words inside a San Francisco file and its attachments, see [Documents and what they say](#documents-and-what-they-say).
+
 The caller names a Legistar client, the first part of the jurisdiction’s Legistar address, such as `oakland` for oakland.legistar.com. Requests go to `webapi.legistar.com`; the client name is checked against a strict pattern before it becomes part of the path. For a client whose API copy is stale or cannot answer, the tools also read that client’s own public pages, as described below. Answers carry the same evidence as a dataset query, and the warnings come from the Legistar documentation or the source’s own responses: the API returns only records the clerk marked public, records can change after retrieval and minutes carry a status such as DRAFT, an empty result or tally does not mean nothing happened, and the legislation search matches text inside longer words. Replies are capped at 1,000 records, Legistar’s own limit, and a full page is reported as truncated.
 
 Some jurisdictions, including New York City and Philadelphia, require their own Legistar token. A server can hold one per jurisdiction in `OPENCIVICQUERY_LEGISTAR_TOKEN_<CLIENT>`, such as `OPENCIVICQUERY_LEGISTAR_TOKEN_NYC`; it goes only into the outgoing request, never into a link, a snapshot, or a log line, and the answer says that a reader needs a token of their own to rerun the link. The tools return the agenda and minutes links and leave meeting video and captions to the jurisdiction’s own site.
@@ -235,7 +239,9 @@ The server reads the content interface behind www.sf.gov on one host, `api.sf.go
 
 On the public instance, the four SF.gov tools answer from a daily copy. The copy holds the English news pages, with their text, and the meeting pages, with their agenda text and attached files, of nine agencies: the Office of the Mayor, the Controller’s Office, the Board of Supervisors, the Department of Public Health, the City Attorney, Homelessness and Supportive Housing, the Police Commission, the San Francisco Health Commission, and the Board of Appeals. Every answer from the copy names the date the copy was taken and the agencies it covers, says what it leaves out, and is marked limited, never complete. It ends with a sentence that points to the Claude Desktop extension for live results that cover every agency. An agency outside the copy gets an error that lists the agencies it covers.
 
-A maintainer’s computer makes the copy once a day with `opencivicquery sfgov-copy` and writes it to the server’s snapshot storage under `sfgov-copy/`. It reads with the same identity and pace as the tools, one request a second. After the first run it fetches only news pages that are new or whose listing changed, so a daily run takes about 50 requests. `operations/sfgov-copy.md` is the runbook.
+The same run stores the text of Budget and Legislative Analyst reports and supervisors’ newsletters that SF.gov lists, from 2026 on, for [the document tools](#documents-and-what-they-say).
+
+A maintainer’s computer makes the copy once a day with `opencivicquery sfgov-copy` and writes it to the server’s snapshot storage under `sfgov-copy/`. It reads with the same identity and pace as the tools, one request a second. After the first run it fetches only news pages that are new or whose listing changed, so the news and meeting pages take about 50 requests a day. The reports and newsletters add a dozen list pages and each new file, which the computer turns into text and does not keep. `operations/sfgov-copy.md` is the runbook.
 
 ## SF.gov on Claude Desktop
 
@@ -320,7 +326,8 @@ Items without a section year remain in searches without year filters. The tool r
 PDF links and never opens them. The answer gives the newest readable listing date and
 points to SF.gov for possible newer reports. If the tool cannot read a report entry,
 the answer gives the skipped item count and marks the result partial. It reads at most
-4 MB per response.
+4 MB per response. For the text of reports from 2026 on, see
+[Documents and what they say](#documents-and-what-they-say).
 
 ## San Francisco election results
 
@@ -365,7 +372,39 @@ A lookup leaves the queue after 20 seconds if it cannot start.
 
 ## Federal court opinions
 
-`search_court_opinions` searches the [United States Courts Opinions](https://www.govinfo.gov/app/collection/uscourts) collection on GovInfo, which holds opinions from selected federal courts, generally from 2004 on. Each search returns GovInfo’s count of matching opinion documents, the top-ranked page with public GovInfo links, and caveats about coverage, ranking, and dates. It needs a free api.data.gov key in `OPENCIVICQUERY_GOVINFO_API_KEY`, which the server sends only in a request header and never in a link or a snapshot.
+`search_court_opinions` searches the [United States Courts Opinions](https://www.govinfo.gov/app/collection/uscourts) collection on GovInfo, which holds opinions from selected federal courts, generally from 2004 on. Each search returns GovInfo’s count of matching opinion documents, the top-ranked page with public GovInfo links, and caveats about coverage, ranking, and dates. It needs a free api.data.gov key in `OPENCIVICQUERY_GOVINFO_API_KEY`, which the server sends only in a request header and never in a link or a snapshot. To read what an opinion says, use the document tools below.
+
+## Documents and what they say
+
+Two tools look inside the documents of named sources. The first finds a document and the second reads it.
+
+- `list_civic_documents` takes a place, `san_francisco` or `national`. Without a source it lists the sources it can read there and the national ones. With one it lists that source’s documents in a date range, or in the last 30 days when the call gives no dates. Each source comes with the page where a person finds its list and, where it matters, a note on who writes what stands there. A row that has attachments can be opened with `within`, which lists them.
+- `read_civic_document` takes a document’s ID from that list and up to ten phrases, and returns the passages around them, each with its page in a PDF or its time in a meeting’s captions. Without phrases it returns the text from the beginning, up to 30,000 characters a call, for the documents it may return whole. That text shows the address of a link to another site behind its words, as “(link to …)”. A link that a PDF page gives no words for follows as “Also on page 3 (link to …)”.
+
+| Where it is published | Documents | What comes back |
+|---|---|---|
+| SFGovTV | Captions of San Francisco’s board, committee and commission meetings | Passages or the whole text |
+| The San Francisco Board of Supervisors’ legislation site | Legislative files and their attachments, and hearings on civil grand jury reports with the reports and the responses | Passages. The whole text too when the title shows that the government wrote it, such as legislation, a grand jury report, an analyst report or a department’s response |
+| SF.gov, through [the daily copy](#the-daily-copy-on-the-public-instance) | Budget and Legislative Analyst reports and supervisors’ newsletters from 2026 on, and City Attorney announcements | Passages or the whole text |
+| GovInfo | Federal court opinions | Passages or the whole text |
+| [GrowSF](https://growsf.org/) and [Indivisible SF](https://indivisiblesf.org/), two San Francisco advocacy groups | Articles on the group’s own site | Up to two passages of each article |
+| The [case page](https://www.aclunorcal.org/cases/pablo-sequen-v-albarran/) of the ACLU of Northern California | Motions, briefs and orders in Pablo Sequen v. Albarran, the case about arrests at immigration courts | Passages or the whole text |
+
+Letters, news articles and meeting packets attached to legislation, and the groups’ articles, are quoted with a link. The more places a phrase has in such a document, the shorter each quote. The quotes in one answer hold at most half of the text, though a text of a few lines can come back whole. When some places are left out, the answer says how many of how many it shows.
+
+Only legislation and court opinions have a search across documents, so a list of them needs words to look for. The words of legislative files can be searched for this year and last year; `search_legislation` finds older files by title or number. The other sources are listed by date, and each document has to be opened to know what it says. Words given to such a list are not used, and the answer says so.
+
+Each answer says whose site a document is on, a government’s, a court’s or a group’s, and what kind of document it is. That does not say who wrote it. A legislative file can hold a resident’s letter or a news clipping, so when an attachment’s title does not name the writer, the row gives the author as unknown.
+
+Phrases match whole words and ignore case. A phrase is also found when a line break or a page number splits it, and a web address is also found in the links behind a document’s words. Other forms of a word, such as a plural, are not looked for. A scanned file has no words to search, a meeting’s caption file can be empty, and Word, Excel and image files are not read; the tool says so. When only some pages of a PDF have no words, the answer names them. A list names what it could not read and is then marked limited. It is also marked limited when the source or the daily copy ends before the last day asked for. The Board of Supervisors’ legislation site can run weeks behind, so this is usual for legislation and grand jury hearings, and the answer gives the date the site says it is current through. Not every supervisor posts newsletters.
+
+The server builds every address itself from a fixed list of sources and never requests one a caller supplies. Each server process sends a site at most one request a second. A large meeting packet can take up to 170 seconds to read. The server keeps no library of documents. It stores the texts in the daily copy and, as with every answer, an evidence snapshot of what it returned, and it holds the last few texts it read in memory for ten minutes, so somebody can read on without another download.
+
+On a server of your own, the sources on SF.gov need a daily copy made with `opencivicquery sfgov-copy`. PDFs are read faster when [poppler](https://poppler.freedesktop.org/) is installed, as it is in the Docker image.
+
+In these two tools `reporter_question` is optional. A program that asks without a person can give its name in `program`, which goes into the audit log. The Claude Desktop extension does not offer these tools.
+
+To add a source, see [Contributing a document source](#contributing-a-document-source).
 
 ## Install
 
@@ -473,6 +512,7 @@ A deployment file in `deployments/` sets:
 | `limits.client_address` | Required with `per_client_daily`. `peer` reads the connection address; `x-forwarded-for-last` reads the last `X-Forwarded-For` entry. Use the second only behind exactly one proxy that appends the client address, as Cloud Run does. |
 | `limits.shared_networks`, `limits.shared_networks_files` | Address ranges that carry many users at once, such as hosted AI connectors. Their calls skip the per-client cap and meet only the server-wide caps. Files use the `{"prefixes": [...]}` format that OpenAI publishes. |
 | `packs` | Source pack files to load |
+| `document_sources` | Lists of sources for the document tools, such as `../document_sources/san-francisco.yaml`, relative to the deployment file. Without any, the document tools have nothing to read. |
 | `access` | Who may sign in, used only when login is on |
 
 Environment variables:
@@ -489,7 +529,7 @@ Environment variables:
 | `OPENCIVICQUERY_SEC_CONTACT` | | Name and email the SEC asks every automated client to declare. Without it, `find_sec_filings` refuses to run. |
 | `OPENCIVICQUERY_CENSUS_API_KEY` | | Free Census Data API key. Without it, the census data tool refuses to run. |
 | `OPENCIVICQUERY_LEGISTAR_TOKEN_<CLIENT>` | | Legistar token for one jurisdiction that requires one, such as `OPENCIVICQUERY_LEGISTAR_TOKEN_NYC`. Underscores in the client name stand for hyphens. |
-| `OPENCIVICQUERY_GOVINFO_API_KEY` | | Free api.data.gov key for GovInfo. Without it, the court opinions tool refuses to run. |
+| `OPENCIVICQUERY_GOVINFO_API_KEY` | | Free api.data.gov key for GovInfo. Without it, the court opinions tool refuses to run, and the document tools cannot list court opinions. |
 | `OPENCIVICQUERY_OPENSTATES_API_KEY` | | Free Open States key. Without it, the state bill tools refuse to run. |
 | `OPENCIVICQUERY_MUCKROCK_USERNAME`, `OPENCIVICQUERY_MUCKROCK_PASSWORD` | | A newsroom’s own MuckRock account, which the Claude Desktop extension passes from its settings. Without them, the MuckRock tools say how to add one. |
 | `OPENCIVICQUERY_LEGISCAN_API_KEY` | | LegiScan API key, 16 to 128 letters and digits. With it, the server offers the three LegiScan tools; without it, or with a value of another form, the server does not offer them. The hosted server uses its operator’s key, and the Claude Desktop extension passes the user’s own key from its settings. |
@@ -514,6 +554,16 @@ The per-client cap raises the cost of abuse; it does not prevent it. Someone wit
 3. Write the profile: `row_grain`, `counting_guidance`, and `caveats`. Every statement must come from the agency’s own dataset or field description, or from a live query you ran, and nothing you inferred goes in. Put the basis in a comment beside each statement: `# official: <where>` or `# checked <date>: <what the query showed>`. A test fails when a statement has no basis. When the data contradicts the documentation, record what the query showed.
 4. Set `checked_on` to the date you checked.
 5. Add the pack to a deployment file and run the tests.
+
+## Contributing a document source
+
+The document tools read the sources listed in `document_sources/`, one file for each place and one for the whole country.
+
+1. Pick a source that publishes its own words: a government, a court, or a group on its own site. News reports about others and social media stay out. A group’s site is added when newsrooms use it and a web search misses much of it, and its entry says so in `why`.
+2. Add an entry to the place’s file. `key` is what callers remember a source by, so it never changes. `publisher` says whose site it is, `kind` what one document is, `url` where a person finds the list, and `reader` which reader opens it. Use `note` for what a reporter must know before quoting, such as who writes what stands there; it goes with every answer.
+3. Pick the reader: `captions` for meeting captions on Granicus, `council` for legislation on Legistar, `court_opinions` for GovInfo, `sitemap` for articles that a site lists in its sitemap, `case_page` for the filings a case page links, and `city_copy` for the daily copy of SF.gov. The readers are in `src/opencivicquery/documents/readers/`. Each one asks only the sites in its own `hosts`, so a source on a new site needs its host added there, and a site of another kind needs a new reader.
+4. Set `whole_text: false` where the documents may only be quoted, and `most_passages` to limit how many passages come back.
+5. Check the source against the live site and set `checked_on` to that date. For a new place, also name its file under `document_sources` in a deployment file. Then run the tests.
 
 ## Plugin development
 

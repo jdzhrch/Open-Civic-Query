@@ -1,0 +1,16 @@
+# Document sources that cover the whole country. See src/opencivicquery/documents/types.py.
+area: national
+name: United States
+sources:
+- key: govinfo
+  name: Federal court opinions on GovInfo
+  publisher: court
+  site: GovInfo
+  kind: court opinion
+  reader: court_opinions
+  url: https://www.govinfo.gov/app/collection/uscourts
+  note: >-
+    GovInfo also matches its own description of an opinion, so look for the words in each one.
+    It holds opinions of selected federal courts only.
+  checked_on: 2026-12-29
+  needs_words: true

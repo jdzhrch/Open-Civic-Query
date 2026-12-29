@@ -133,3 +133,112 @@ def test_a_key_on_standard_input_needs_a_bucket() -> None:
         cli._sfgov_copy(_copy_args("--path", "x", "--key-stdin"))
 
     assert "--bucket" in str(caught.value)
+
+
+class _Store:
+    """The place of the copy the server answers from, with a note of when it was written."""
+
+    def __init__(self, path: object) -> None:
+        pass
+
+    async def read(self) -> None:
+        return None
+
+    async def write(self, data: bytes) -> str:
+        STEPS.append("copy")
+        return "file:///copy"
+
+
+STEPS: list[str] = []
+
+
+@pytest.fixture
+def steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A run whose agencies are read, up to the files that the city's list pages name."""
+    from types import SimpleNamespace
+
+    from opencivicquery.sources import sfgov, sfgov_copy
+
+    STEPS.clear()
+    copy = SimpleNamespace(
+        copied_at=sfgov_copy.datetime(2026, 12, 29), news=[], meetings=[], documents=[]
+    )
+
+    class Site:
+        requests_sent = 0
+
+        async def close(self) -> None:
+            STEPS.append("closed")
+
+    async def sync(*args: object, **kwargs: object) -> tuple[object, list[object]]:
+        return copy, [sfgov_copy.AgencyOutcome(name="Port", status="read")]
+
+    async def plan(*args: object) -> list[object]:
+        return []
+
+    monkeypatch.setattr(sfgov, "SfGov", Site)
+    monkeypatch.setattr(sfgov_copy, "LocalCopyStore", _Store)
+    monkeypatch.setattr(sfgov_copy, "sync_copy", sync)
+    monkeypatch.setattr(sfgov_copy, "plan_copy", plan)
+    monkeypatch.setattr(sfgov_copy, "encode_copy", lambda made: b"")
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
+    return STEPS
+
+
+def _files_step(monkeypatch: pytest.MonkeyPatch, result: bool | Exception) -> list[object]:
+    from opencivicquery.documents import city_files
+
+    seen: list[object] = []
+
+    async def sync(sources: object, store: object, web: object, extract: object, **more: object):
+        STEPS.append("files")
+        seen.extend([sources, store, more])
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(city_files, "sync_files", sync)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("result", "code"), [(True, 0), (False, 1), (ConnectionError("storage is down"), 1)]
+)
+def test_the_files_come_after_the_copy_and_cannot_undo_it(
+    steps: list[str], monkeypatch: pytest.MonkeyPatch, result: bool | Exception, code: int
+) -> None:
+    seen = _files_step(monkeypatch, result)
+
+    assert cli._sfgov_copy(_copy_args("--path", "x", "--sample", "2")) == code
+
+    assert steps == ["closed", "copy", "files"]
+    assert [source.key for source in seen[0]] == ["analyst", "newsletters"]
+    assert seen[2] == {"sample": 2}
+
+
+def test_the_files_are_left_out_for_named_agencies_and_without_poppler(
+    steps: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _files_step(monkeypatch, True)
+
+    assert cli._sfgov_copy(_copy_args("--path", "x", "--agency", "Port")) == 0
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert cli._sfgov_copy(_copy_args("--path", "x")) == 1
+
+    assert steps == ["closed", "copy", "closed", "copy"]
+    assert "poppler" in capsys.readouterr().out
+
+
+def test_a_plan_counts_the_files_and_writes_nothing(
+    steps: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from opencivicquery.documents import city_files
+
+    async def plan(sources: object, store: object, web: object) -> list[dict[str, int]]:
+        return [{"to_download": 101}]
+
+    monkeypatch.setattr(city_files, "plan_files", plan)
+
+    assert cli._sfgov_copy(_copy_args("--path", "x", "--plan")) == 0
+
+    assert steps == ["closed"] and '"to_download": 101' in capsys.readouterr().out

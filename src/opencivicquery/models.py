@@ -8,9 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-_HOSTNAME = re.compile(
-    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
-)
+_HOSTNAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 MAX_QUERY_OFFSET = 1_000_000
 MAX_FULL_TEXT_LENGTH = 500
@@ -217,6 +215,8 @@ class DeploymentConfig(BaseModel):
     limits: UsageLimits
     packs: list[str] = Field(default_factory=list)
     """Pack files, relative to the deployment configuration file."""
+    document_sources: list[str] = Field(default_factory=list)
+    """Lists of document sources, relative to the deployment configuration file."""
     access: AccessConfig | None = None
     """Required when the server runs with login turned on. Ignored otherwise."""
 
@@ -226,13 +226,17 @@ class DeploymentBundle(BaseModel):
 
     config: DeploymentConfig
     packs: list[SourcePack]
+    document_sources: list[Any] = Field(default_factory=list)
+    """Every DocumentSource of the lists that the deployment names. Its module imports this one,
+    so the type is not written here."""
     shared_networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = Field(
         default_factory=list
     )
     """limits.shared_networks plus every listed file, parsed once at startup."""
     socrata_app_token: SecretStr | None
     config_sha256: str
-    """Hash over the deployment file and every pack it loads, recorded in each snapshot."""
+    """Hash over the deployment file and every pack and list of document sources it loads,
+    recorded in each snapshot."""
 
 
 class CatalogEntry(BaseModel):

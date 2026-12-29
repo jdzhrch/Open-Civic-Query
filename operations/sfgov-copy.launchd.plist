@@ -7,6 +7,8 @@
   The job reads the bucket key from the login Keychain item __KEYCHAIN_ITEM__, where it is
   kept base64-encoded, and hands it to the command on standard input, so no key file sits on
   disk.
+  PATH names the folder where Homebrew puts poppler, which turns the PDFs into text; launchd's
+  own PATH leaves it out.
 -->
 <plist version="1.0">
 <dict>
@@ -18,6 +20,11 @@
     <string>-c</string>
     <string>/usr/bin/security find-generic-password -s __KEYCHAIN_ITEM__ -w | /usr/bin/base64 --decode | __UV__ run --directory __REPOSITORY__ --frozen --no-dev opencivicquery sfgov-copy --bucket __BUCKET__ --key-stdin</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>StartCalendarInterval</key>
   <dict>
     <key>Hour</key>

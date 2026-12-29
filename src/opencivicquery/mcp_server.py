@@ -24,6 +24,15 @@ from opencivicquery import __version__
 from opencivicquery.audit import AuditLogger
 from opencivicquery.client import ClientIdentity, client_address, identify
 from opencivicquery.config import ConfigurationError, RuntimeSettings, load_deployment
+from opencivicquery.documents.city_files import file_store
+from opencivicquery.documents.desk import (
+    LIST_SECONDS,
+    MAX_ID_LENGTH,
+    MAX_PROGRAM_LENGTH,
+    READ_SECONDS,
+    DocumentDesk,
+    site_readers,
+)
 from opencivicquery.limits import UsageLimiter, UsageLimitExceeded
 from opencivicquery.logging_redaction import install as install_log_redaction
 from opencivicquery.models import MAX_FULL_TEXT_LENGTH, MAX_QUERY_OFFSET, QueryRequest
@@ -116,10 +125,12 @@ SERVER_ROUTING = (
     "recorded. They return the record itself, with a link and a saved copy an editor can "
     "check.\n\n"
     "Where to start, by kind of question:\n"
-    "- A city or county body's decision, plan, or vote, a local law, or a contract the body "
+    "- A city or county body's decision, plan, or vote, a local law, or a contract it "
     "approved: search_legislation and find_meetings, then get_meeting_items and "
-    "get_item_votes, where the body publishes through Legistar, such as San Francisco "
+    "get_item_votes, where it publishes through Legistar, such as San Francisco "
     "(client sfgov) and New York City (nyc).\n"
+    "- New documents that name someone or something: "
+    "list_civic_documents, then read_civic_document.\n"
     "- A San Francisco agency's, board's, or commission's plans and announcements: "
     "find_sfgov_meetings (agendas and attached documents), find_sfgov_news, search_sfgov, "
     "get_sfgov_page, and search_budget_analyst_reports.\n"
@@ -127,21 +138,19 @@ SERVER_ROUTING = (
     "get_sfgovtv_transcript with a phrase.\n"
     "- San Francisco school board (SFUSD) plans and agenda items: find_sfusd_board_meetings, "
     "then get_sfusd_board_agenda.\n"
-    "- San Francisco elections: find_sf_election_results, then "
-    "get_sf_election_summary.\n"
-    "- Bills and votes in a state legislature, DC, or Puerto Rico: search_state_bills, then "
-    "get_state_bill.\n"
+    "- San Francisco elections: find_sf_election_results, get_sf_election_summary.\n"
+    "- State bills and votes: search_state_bills, then get_state_bill.\n"
     "- Census figures for an area: get_census_data. An address's district: "
     "geocode_address.\n"
-    "- Counts of city records, such as 311 calls, permits, evictions, police incidents, or "
+    "- Counts of city records, such as 311 calls, evictions, or "
     "campaign money: list_source_packs, search_datasets, describe_dataset, query_dataset.\n"
     "- New York City contracts: search_nyc_contracts; payments: search_nyc_spending. "
     "Federal awards: "
     "search_federal_awards. Court opinions: search_court_opinions. SEC filings: "
     "find_sec_filings. Nonprofit tax filings: search_nonprofits. Records requests others "
     "filed: search_records_requests.\n\n"
-    "If a call is rejected, read the error. It names the argument to fix, and some errors "
-    "list the names to choose from. Fix it and retry before you turn to web search."
+    "If a call is rejected, read the error. It names the argument to fix, and "
+    "sometimes the names to choose from. Fix it and retry before web search."
 )
 """When to call these tools and which one to call first. Some clients show only about the
 first 2,000 characters of the instructions, so this block comes first and must fit there."""
@@ -170,6 +179,11 @@ SERVER_INTRODUCTION = (
     "Supervisors and city commissions on SFGovTV with their live captions, so what was said "
     "can be found by phrase; Budget and Legislative Analyst reports; election results with "
     "turnout and votes per contest; and SFUSD Board of Education meetings and agendas.\n"
+    "- Documents of named sources, listed by date and searched for a name: San Francisco "
+    "meeting captions, legislative files with their attachments, Civil Grand Jury and Budget "
+    "and Legislative Analyst reports, supervisors' newsletters, City Attorney announcements, "
+    "the articles of two local political groups, the filings of one court case, and federal "
+    "court opinions.\n"
     "- New York City contracts and payments: registered and pending contracts of city "
     "agencies on the Comptroller's Checkbook NYC, with each contract's vendor, original and "
     "current amounts, version, dates, and award method, and the city's payments, with payee, "
@@ -206,6 +220,12 @@ SERVER_GUIDE = (
     "get_nonprofit_filings. The SF.gov tools read San Francisco's city website; "
     "get_sfgov_page returns the text of one news or meeting page. "
     "search_budget_analyst_reports finds Budget and Legislative Analyst report links. "
+    "list_civic_documents without a source says which sources it lists for a place and why. "
+    "read_civic_document gives the passages of one listed document around some words, with the "
+    "page or the second, or the whole text of a government document. Letters, news articles, "
+    "meeting packets, and the articles of groups are quoted and not returned whole. A document "
+    "stands on somebody's site, which does not make them its author. A scan holds no words, so "
+    "a search in it says nothing. "
     "Before you tell a reporter to file a San Francisco public records request, call "
     "search_records_requests to see whether someone already asked for the record, and "
     "get_records_request for what was released. Where search_muckrock_requests and "
@@ -266,6 +286,7 @@ class AppState:
     sfgov: SfGov | None = None
     openstates: OpenStates | None = None
     legiscan: LegiScan | None = None
+    documents: DocumentDesk | None = None
     """Record sources that answer through OpenCivicQueryService.lookup. The lifespan
     builds and closes them; None only in tests that never call their tools."""
 
@@ -326,6 +347,12 @@ REPORTER_QUESTION_FIELD = Field(
     ),
     min_length=1,
     max_length=500,
+)
+
+PROGRAM_FIELD = Field(
+    description="The name of a program that asks without a person. Leave it out in a chat.",
+    min_length=1,
+    max_length=MAX_PROGRAM_LENGTH,
 )
 
 DATASET_ID_FIELD = Field(
@@ -668,6 +695,19 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             stack.push_async_callback(state.openstates.close)
             state.legiscan = LegiScan(api_key=_secret(settings.legiscan_api_key))
             stack.push_async_callback(state.legiscan.close)
+            state.documents = DocumentDesk(
+                service.bundle.document_sources,
+                site_readers(
+                    govinfo_api_key=_secret(settings.govinfo_api_key),
+                    legistar_turn=state.legistar._wait_for_request,
+                    store=lambda: file_store(
+                        backend=settings.snapshot_backend,
+                        path=settings.snapshot_path,
+                        bucket=settings.snapshot_bucket,
+                    ),
+                ),
+            )
+            stack.push_async_callback(state.documents.close)
             # The daily copy sits beside the snapshots. Without one, the tools answer live only.
             state.sfgov = SfGov(
                 copy=CopyReader(
@@ -958,10 +998,11 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
         ctx: Context[AppState],
         *,
         action: str,
-        reporter_question: str,
+        reporter_question: str | None,
         arguments: dict[str, Any],
         prepare: Callable[[AppState], PreparedLookup],
         host: str,
+        deadline: float | None = None,
     ) -> CallToolResult:
         state = ctx.request_context.lifespan_context
         try:
@@ -972,6 +1013,7 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
                 arguments=arguments,
                 prepare=lambda: prepare(state),
                 host=host,
+                deadline=deadline,
             )
         except Exception as exc:
             return _known_error(exc) or _internal_error()
@@ -2614,6 +2656,148 @@ def create_server(settings: RuntimeSettings) -> MCPServer[AppState]:
             arguments=arguments,
             host=LEGISCAN_HOST,
             prepare=lambda state_: legiscan(state_).get_bill_text(**arguments),
+        )
+
+    def documents(state: AppState) -> DocumentDesk:
+        if state.documents is None:
+            raise RuntimeError("The document tools were not built")
+        return state.documents
+
+    @tool(
+        name="list_civic_documents",
+        description=(
+            "Which new documents did a public body, a court, or a local group publish? List the "
+            "documents of a named source by date: meeting captions, legislative files and what is "
+            "attached to them, reports, newsletters, court opinions, filings, and articles. Call "
+            "it with a place alone to see the sources, what each holds, and why it is read. Then "
+            "name a source. Pass a row's document_id to read_civic_document to look inside, or as "
+            "within to list the attachments of a legislative file. The answer says in warnings "
+            "and in methodology.gaps what could not be listed. If completeness is truncated, "
+            "repeat the call with next_query_args. Same response shape and rules as "
+            "query_dataset."
+        ),
+    )
+    async def list_civic_documents(
+        ctx: Context[AppState],
+        place: Annotated[
+            str,
+            Field(
+                description="san_francisco, or national for sources of the whole country.",
+                min_length=1,
+                max_length=60,
+            ),
+        ],
+        source: Annotated[
+            str | None,
+            Field(
+                description="The source of a row that a call with the place alone returned.",
+                min_length=1,
+                max_length=60,
+            ),
+        ] = None,
+        since: Annotated[
+            str | None,
+            Field(description="First day, YYYY-MM-DD. Without it, 30 days before until."),
+        ] = None,
+        until: Annotated[
+            str | None, Field(description="Last day, YYYY-MM-DD. Without it, today.")
+        ] = None,
+        words: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "1 to 10 phrases, of which one has to occur. Needed where the source says "
+                    "needs_words, ignored elsewhere."
+                ),
+            ),
+        ] = None,
+        within: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "The document_id of a row with has_attachments. Lists that file and its "
+                    "attachments."
+                ),
+                min_length=1,
+                max_length=MAX_ID_LENGTH,
+            ),
+        ] = None,
+        cursor: Annotated[int, Field(ge=0, le=1_000_000, description="From next_query_args.")] = 0,
+        reporter_question: Annotated[str | None, REPORTER_QUESTION_FIELD] = None,
+        program: Annotated[str | None, PROGRAM_FIELD] = None,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {
+            "place": place,
+            "source": source,
+            "since": since,
+            "until": until,
+            "words": words,
+            "within": within,
+            "cursor": cursor,
+            "program": program,
+        }
+        return await run_lookup(
+            ctx,
+            action="list_civic_documents",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host="documents",
+            prepare=lambda state_: documents(state_).list(**arguments),
+            deadline=LIST_SECONDS,
+        )
+
+    @tool(
+        name="read_civic_document",
+        description=(
+            "What does a document say about somebody or something? Look inside one document that "
+            "list_civic_documents returned. With words, each row is a passage around them, with "
+            "the page of a PDF or the second of a recording. Names that captions or PDFs broke "
+            "apart are found too, and so are web addresses that lie behind words. No row means "
+            "that the words are not in the text that could be read; a warning names pages without "
+            "words. Without words, it returns the text from the beginning in parts, with the web "
+            "addresses that lie behind words. Letters, news articles, meeting packets, and the "
+            "articles of groups are quoted only: they need words, and the more places there "
+            "are, the shorter are the passages. A large file can take two minutes. An error with "
+            "the code NO_TEXT means a scan, empty captions, or a type of file that is not read "
+            "here. Same response shape and rules as query_dataset."
+        ),
+    )
+    async def read_civic_document(
+        ctx: Context[AppState],
+        document_id: Annotated[
+            str,
+            Field(
+                description="From a row of list_civic_documents, unchanged.",
+                min_length=1,
+                max_length=MAX_ID_LENGTH,
+            ),
+        ],
+        words: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "1 to 10 phrases, such as a name in its different spellings or a web address."
+                ),
+            ),
+        ] = None,
+        start: Annotated[int, Field(ge=0, le=100_000_000, description="From next_query_args.")] = 0,
+        reporter_question: Annotated[str | None, REPORTER_QUESTION_FIELD] = None,
+        program: Annotated[str | None, PROGRAM_FIELD] = None,
+    ) -> Annotated[CallToolResult, dict[str, Any]]:
+        arguments = {
+            "document_id": document_id,
+            "words": words,
+            "start": start,
+            "program": program,
+        }
+        return await run_lookup(
+            ctx,
+            action="read_civic_document",
+            reporter_question=reporter_question,
+            arguments=arguments,
+            host="documents",
+            prepare=lambda state_: documents(state_).read(**arguments),
+            deadline=READ_SECONDS,
         )
 
     def census(state: AppState) -> CensusData:

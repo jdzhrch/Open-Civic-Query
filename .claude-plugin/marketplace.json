@@ -4,7 +4,7 @@
     "name": "Rongcheng Zhang"
   },
   "metadata": {
-    "description": "OpenCivicQuery: ask government open data questions in Claude, with evidence a reporter can cite."
+    "description": "OpenCivicQuery: ask questions about government open data and other primary sources in Claude, with evidence a reporter can cite."
   },
   "plugins": [
     {

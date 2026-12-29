@@ -54,6 +54,8 @@ EXPECTED_TOOLS = {
     "search_state_bills",
     "get_state_bill",
     "get_census_data",
+    "list_civic_documents",
+    "read_civic_document",
     "pin_snapshot",
     "get_snapshot",
 }
@@ -181,6 +183,8 @@ def test_instructions_open_with_when_and_where_to_call(
         "get_sf_election_summary",
         "search_state_bills",
         "get_census_data",
+        "list_civic_documents",
+        "read_civic_document",
         "list_source_packs",
     ):
         assert name in opening, name

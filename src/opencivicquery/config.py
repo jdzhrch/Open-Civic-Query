@@ -10,6 +10,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from opencivicquery.client import Network, load_networks_file, parse_networks
+from opencivicquery.documents.catalog import read_sources, refuse_doubles
+from opencivicquery.documents.types import DocumentSource
 from opencivicquery.models import AccessConfig, DeploymentBundle, DeploymentConfig, SourcePack
 
 logger = logging.getLogger(__name__)
@@ -199,6 +201,17 @@ def load_deployment(
         digest.update(b"\0" + raw_pack)
         packs.append(pack)
 
+    document_sources: list[DocumentSource] = []
+    for relative in config.document_sources:
+        list_path = (path.parent / relative).resolve()
+        raw_list, parsed_list = _read_yaml(list_path, "list of document sources")
+        try:
+            document_sources += read_sources(parsed_list)
+            refuse_doubles(document_sources)
+        except (TypeError, ValueError) as exc:
+            raise ConfigurationError(f"Invalid document sources: {list_path}: {exc}") from exc
+        digest.update(b"\0" + raw_list)
+
     shared: list[Network] = parse_networks(config.limits.shared_networks)
     for relative in config.limits.shared_networks_files:
         networks_path = (path.parent / relative).resolve()
@@ -247,6 +260,7 @@ def load_deployment(
     return DeploymentBundle(
         config=config,
         packs=packs,
+        document_sources=document_sources,
         shared_networks=shared,
         socrata_app_token=token,
         config_sha256=digest.hexdigest(),

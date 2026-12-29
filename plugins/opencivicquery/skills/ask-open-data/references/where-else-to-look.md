@@ -68,7 +68,7 @@ CourtListener holds federal filings only when someone has added them to its RECA
 - **Holds:** its dockets and filings, in PACER. Its website also publishes three free lists: a feed of new docket entries, the filings of the last seven days, and a Cases of Interest list. Their links lead into PACER.
 - **Access:** a PACER account for dockets and documents; the three lists open without a login.
 - **Cost:** PACER's fees, in the PACER entry above; the lists are free.
-- **The tools reach:** the opinions and orders the court publishes as opinions, through `search_court_opinions` (GovInfo), and the dockets and filings in CourtListener's RECAP Archive, through CourtListener's connector. Filings nobody has added to RECAP stay in PACER.
+- **The tools reach:** the opinions and orders the court publishes as opinions, through `search_court_opinions` (GovInfo), and the dockets and filings in CourtListener's RECAP Archive, through CourtListener's connector. The filings in Pablo Sequen v. Albarran that the ACLU of Northern California posts are read by `list_civic_documents` and `read_civic_document`. Filings nobody has added to RECAP stay in PACER.
 - **Source:** https://ecf.cand.uscourts.gov/cgi-bin/rss_outside.pl (checked 2026-11-26, live)
 - **Source:** https://cand.uscourts.gov/cases-e-filing/cases/recently-filed-case-documents (checked 2026-11-26, live)
 - **Source:** https://cand.uscourts.gov/cases-e-filing/cases/cases-of-interest (checked 2026-11-26, live)
@@ -566,7 +566,7 @@ When a record sits with an agency that no tool reads, send the reporter to the a
 - **Access:** free, no login.
 - **Cost:** free.
 - **Steps:** legislation at https://sfgov.legistar.com/Legislation.aspx, meetings at https://sfgov.legistar.com/Calendar.aspx, and the board's page at https://www.sf.gov/departments--board-supervisors.
-- **The tools reach:** meetings, agenda items, votes, and legislation through `find_meetings`, `get_meeting_items`, `get_item_votes`, and `search_legislation` with client sfgov; what was said, through `find_sfgovtv_videos` and `get_sfgovtv_transcript`; Budget and Legislative Analyst reports, through `search_budget_analyst_reports`; and the board's SF.gov news, through `find_sfgov_news`.
+- **The tools reach:** meetings, agenda items, votes, and legislation through `find_meetings`, `get_meeting_items`, `get_item_votes`, and `search_legislation` with client sfgov; what was said, through `find_sfgovtv_videos` and `get_sfgovtv_transcript`; Budget and Legislative Analyst reports, through `search_budget_analyst_reports`; the text of legislation, civil grand jury reports, and, from 2026 on, analyst reports and supervisors' newsletters, and passages from other attachments, through `list_civic_documents` and `read_civic_document`; and the board's SF.gov news, through `find_sfgov_news`.
 - **Other tools:** for meetings, Hamlet, CivicBand, MyTown, and Quorum Local Government, under Public meeting transcripts above.
 - **Ask:** the board's mailbox, board.of.supervisors@sfgov.org, which takes records requests for the board and for each supervisor's office. Each supervisor's office contact is in the request channels file.
 - **Source:** https://sfgov.legistar.com/Legislation.aspx (checked 2026-12-11, live)

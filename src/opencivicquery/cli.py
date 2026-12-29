@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import re
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,8 @@ from typing import Any
 _PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 _ACTOR_EMAIL = re.compile(r"^[^@\s\"]+@[^@\s\"]+$")
 _MAX_KEY_BYTES = 64 * 1024
+DOCUMENT_SOURCES = Path(__file__).resolve().parents[2] / "document_sources"
+"""The daily job runs from a clone, where the lists of document sources lie beside src/."""
 
 
 def _usage(args: argparse.Namespace) -> int:
@@ -73,6 +76,54 @@ def _key_client(text: str) -> Any:
     return storage.Client(project=info.get("project_id"), credentials=credentials)
 
 
+async def _city_files(args: argparse.Namespace, client: Any = None) -> bool:
+    """Bring the PDFs that the city's list pages name into the same storage, as text.
+
+    The copy the server answers from is written before this runs, and nothing that goes wrong
+    here can touch it.
+    """
+    try:
+        import yaml
+
+        from opencivicquery.documents.catalog import read_sources
+        from opencivicquery.documents.city_files import (
+            CityWeb,
+            file_store,
+            plan_files,
+            sync_files,
+        )
+        from opencivicquery.documents.text import POPPLER, extract
+        from opencivicquery.sources.sfgov_copy import as_json
+
+        if not args.plan and not all(map(shutil.which, POPPLER)):
+            # A text is stored once and for all, so none is made with less than the usual tools.
+            print("The PDFs were not read: poppler (pdftotext) is not on the PATH.")
+            return False
+        sources = [
+            source
+            for path in sorted(DOCUMENT_SOURCES.glob("*.yaml"))
+            for source in read_sources(yaml.safe_load(path.read_text(encoding="utf-8")))
+            if source.reader == "city_copy" and "pages" in source.settings
+        ]
+        store = file_store(
+            backend="gcs" if args.bucket else "local",
+            path=Path(args.path) if args.path else None,
+            bucket=args.bucket,
+            client=client,
+        )
+        web = CityWeb()
+        try:
+            if args.plan:
+                print(as_json(await plan_files(sources, store, web)))
+                return True
+            return await sync_files(sources, store, web, extract, sample=args.sample)
+        finally:
+            await web.close()
+    except Exception as exc:
+        print(f"The PDFs were not all read: {type(exc).__name__}: {exc}")
+        return False
+
+
 async def _run_sfgov_copy(args: argparse.Namespace, client: Any = None) -> int:
     # Imported here so the usage command never loads the source modules.
     from opencivicquery.sources.base import SourceError
@@ -108,7 +159,7 @@ async def _run_sfgov_copy(args: argparse.Namespace, client: Any = None) -> int:
             print(as_json(rows))
             print(plan_summary(rows))
             print(f"Plan requests sent: {source.requests_sent}")
-            return 0
+            return 0 if args.agency or await _city_files(args, client) else 1
         copy, outcomes = await sync_copy(source, names, previous, sample=args.sample)
     finally:
         await source.close()
@@ -122,14 +173,17 @@ async def _run_sfgov_copy(args: argparse.Namespace, client: Any = None) -> int:
     print(f"Requests sent: {source.requests_sent}")
     if copy is None:
         print("No agency could be read and there is no earlier copy, so nothing was written.")
-        return 1
-    location = await store.write(encode_copy(copy))
-    print(
-        f"Wrote the copy to {location} (run finished {copy.copied_at.isoformat()}): "
-        f"{len(copy.news)} news pages, {len(copy.meetings)} meeting pages, "
-        f"{len(copy.documents)} documents."
-    )
-    return 0 if all(outcome.status == "read" for outcome in outcomes) else 1
+    else:
+        location = await store.write(encode_copy(copy))
+        print(
+            f"Wrote the copy to {location} (run finished {copy.copied_at.isoformat()}): "
+            f"{len(copy.news)} news pages, {len(copy.meetings)} meeting pages, "
+            f"{len(copy.documents)} documents."
+        )
+    good = copy is not None and all(outcome.status == "read" for outcome in outcomes)
+    if not args.agency:
+        good = await _city_files(args, client) and good
+    return 0 if good else 1
 
 
 def _sfgov_copy(args: argparse.Namespace) -> int:
@@ -159,19 +213,25 @@ def build_parser() -> argparse.ArgumentParser:
     usage.set_defaults(handler=_usage)
     copy = subparsers.add_parser(
         "sfgov-copy",
-        help="Read SF.gov news and meeting pages into the daily copy the server answers from",
+        help="Read SF.gov pages and PDFs into the daily copy the server answers from",
     )
     copy.add_argument("--path", help="Local snapshot folder; the copy goes under sfgov-copy/")
     copy.add_argument("--bucket", help="Snapshot bucket; the copy goes under sfgov-copy/")
     copy.add_argument(
         "--agency",
         action="append",
-        help="An agency's exact SF.gov name; repeat for several. Default: the built-in list.",
+        help=(
+            "Read only the pages of this agency, by its exact SF.gov name; repeat for several. "
+            "Default: the built-in list, and the PDFs of the document sources."
+        ),
     )
     copy.add_argument(
         "--sample",
         type=int,
-        help="Read at most this many news and meeting pages per agency, for a test run",
+        help=(
+            "Read at most this many news and meeting pages per agency and this many PDFs per "
+            "document source, for a test run"
+        ),
     )
     copy.add_argument(
         "--plan",

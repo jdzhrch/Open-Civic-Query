@@ -805,8 +805,10 @@ class OpenCivicQueryService:
         arguments: dict[str, Any],
         prepare: Callable[[], PreparedLookup],
         host: str,
+        deadline: float | None = None,
     ) -> QueryResponse:
         """Run one record lookup against a fixed host under the full evidence contract.
+        deadline: seconds for all work on the source, when a lookup needs other than the usual.
 
         The order matters: authorize, validate without touching the network, take one
         allowance, fetch under the deadline, then freeze the result as a snapshot. An
@@ -841,9 +843,9 @@ class OpenCivicQueryService:
         audited_arguments = prepared.arguments
         self._acquire(action, actor, ctx, prepared.host, start, call.capped_client_key)
         try:
-            async with asyncio.timeout(UPSTREAM_DEADLINE_SECONDS):
+            async with asyncio.timeout(deadline or UPSTREAM_DEADLINE_SECONDS):
                 found = await prepared.run()
-                methodology: dict[str, Any] = {"row_grain": found.row_grain}
+                methodology: dict[str, Any] = {"row_grain": found.row_grain, **found.facts}
                 snapshot_reference = await self._freeze(
                     actor, found.result, found.warnings, methodology
                 )

@@ -29,9 +29,11 @@ APP_ID = re.compile(r"^asdk_app_[0-9a-f]{16,64}$")
 
 DISPLAY_NAME = "OpenCivicQuery"
 DEVELOPER_NAME = "Rongcheng Zhang"
-SHORT_DESCRIPTION = "Facts from government records, with evidence a reporter can cite."
+SHORT_DESCRIPTION = (
+    "Facts from government records and other primary sources, with evidence a reporter can cite."
+)
 LONG_DESCRIPTION = (
-    "Answers reporters’ questions from government records: local "
+    "Answers reporters’ questions from government records and other primary sources: local "
     "meetings and votes, campaign finance and lobbying, city open data, San Francisco's city "
     "website, state bills, court opinions, and federal records. Every answer carries "
     "the counting rule, completeness, the exact query, a link to the live source, and an "

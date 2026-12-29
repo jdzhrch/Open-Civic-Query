@@ -128,6 +128,8 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "start_time",
         "full_text",
         "data_dictionary",
+        "document_id",
+        "san_francisco",
     }
 
     assert tools == {
@@ -168,6 +170,8 @@ def test_skill_mentions_only_tools_the_server_offers() -> None:
         "search_congress_bills",
         "get_congress_bill",
         "get_bill_text",
+        "list_civic_documents",
+        "read_civic_document",
         "pin_snapshot",
         "get_snapshot",
     }

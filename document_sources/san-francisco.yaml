@@ -1,0 +1,133 @@
+# Document sources for San Francisco. A caller remembers what it has read under the key of a
+# source, so a key never changes. See src/opencivicquery/documents/types.py.
+area: san_francisco
+name: San Francisco
+sources:
+- key: meetings
+  name: SFGovTV board, committee and commission meetings
+  publisher: government
+  site: SFGovTV
+  kind: meeting captions
+  reader: captions
+  url: https://sanfrancisco.granicus.com/ViewPublisher.php?view_id=10
+  checked_on: 2026-12-29
+  settings:
+    client: sanfrancisco
+    main_view: 10
+- key: legislation
+  name: Legislative files and their attachments
+  publisher: government
+  site: Board of Supervisors legislation site
+  kind: legislative file
+  reader: council
+  url: https://sfgov.legistar.com/Legislation.aspx
+  checked_on: 2026-12-29
+  needs_words: true
+  has_attachments: true
+  settings:
+    client: sfgov
+    body: Board of Supervisors
+    find_by: words
+- key: jury
+  name: Civil Grand Jury reports and responses
+  publisher: government
+  site: Board of Supervisors legislation site
+  kind: hearing on a grand jury report
+  reader: council
+  url: https://sfgov.legistar.com/Legislation.aspx
+  note: >-
+    The report is attached to the hearing about it, and so are the answers of departments. Name
+    the grand jury or the department that wrote what you quote.
+  checked_on: 2026-12-29
+  has_attachments: true
+  settings:
+    client: sfgov
+    body: Board of Supervisors
+    find_by: title
+    title: Civil Grand Jury Report
+    type: Hearing
+- key: analyst
+  name: Budget and Legislative Analyst reports
+  publisher: government
+  site: SF.gov
+  kind: report
+  reader: city_copy
+  url: https://www.sf.gov/budget-and-legislative-analyst-bla
+  checked_on: 2026-12-29
+  settings:
+    published_by: Budget and Legislative Analyst
+    pages: [/budget-and-legislative-analyst-bla]
+- key: newsletters
+  name: Supervisors’ newsletters
+  publisher: government
+  site: SF.gov
+  kind: newsletter
+  reader: city_copy
+  url: https://www.sf.gov/departments--board-supervisors
+  note: A newsletter is what one supervisor tells residents. Name the supervisor.
+  checked_on: 2026-12-29
+  settings:
+    published_by: "District {n} supervisor"
+    pages: ["/district-{n}-newsletters"]
+    n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+- key: attorney
+  name: City Attorney announcements
+  publisher: government
+  site: SF.gov
+  kind: announcement
+  reader: city_copy
+  url: https://www.sf.gov/departments--city-attorney
+  checked_on: 2026-12-29
+  settings:
+    published_by: City Attorney
+    news_of: City Attorney
+- key: growsf
+  name: GrowSF news and research
+  publisher: group
+  site: GrowSF
+  kind: article
+  reader: sitemap
+  url: https://growsf.org/news
+  checked_on: 2026-12-29
+  whole_text: false
+  most_passages: 2
+  why: >-
+    A political group that takes part in local elections. Newsrooms look for where their
+    reporting is used in it, and a web search misses most of its articles.
+  settings:
+    host: growsf.org
+    sections: [news, research]
+- key: indivisible
+  name: Indivisible SF blog and call scripts
+  publisher: group
+  site: Indivisible SF
+  kind: article
+  reader: sitemap
+  url: https://indivisiblesf.org/blog
+  checked_on: 2026-12-29
+  whole_text: false
+  most_passages: 2
+  why: >-
+    A progressive volunteer group. Newsrooms look for where their reporting is used in it, and a
+    web search misses most of its articles.
+  settings:
+    host: indivisiblesf.org
+    sections: [blog, call-scripts]
+- key: filings
+  name: Filings in the courthouse arrests case
+  publisher: group
+  site: ACLU of Northern California
+  kind: court filing
+  reader: case_page
+  url: https://www.aclunorcal.org/cases/pablo-sequen-v-albarran/
+  note: >-
+    The page of the ACLU of Northern California holds the filings of both sides and the orders
+    of the court. Name the party or the court that wrote what you quote.
+  checked_on: 2026-12-29
+  why: >-
+    Motions and briefs of both sides in Pablo Sequen v. Albarran, which GovInfo does not hold.
+  settings:
+    host: www.aclunorcal.org
+    page: /cases/pablo-sequen-v-albarran/
+    published_by: Courthouse arrests case, ACLU of Northern California archive
+    pause_seconds: 10
